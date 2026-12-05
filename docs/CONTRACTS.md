@@ -85,10 +85,15 @@ evaluated with a model fit on rows before the holdout; the saved artifact is ref
 `ModelRegistry(models_dir)`: `current() -> dict|None`, `load_serving() -> ServingModel` (chain champion -> previous ->
 baseline-fallback built from history), `promote(candidate) -> ServingModel` (atomic pointer swap, keeps previous),
 `history() -> list[dict]`. Promotion also sets MLflow alias `champion` when available (best effort).
+Step-3 additions: `ServingModel` also has `feature_columns, artifact_path, meta` (defaults); `load_serving(history_df=None)`
+raises `ModelUnavailable` if nothing loads and no history; `promote()` raises `PromotionError` (pointer kept);
+`rollback()`; `load_version(version, kind)`; `last_load_errors` list; `ModelRegistry(models_dir, mlflow_tracking_uri=None)`.
+meta.json must contain `model_sha256` (sha of model.joblib).
 
 ### `nvda.gate`  (step 3)
 `@dataclass GateResult(passed: bool, criteria: dict, candidate: dict, incumbent: dict, baseline: dict, reasons: list[str])`
-`quality_gate(candidate: Candidate, incumbent: ServingModel | None, history: DataFrame) -> GateResult`
+`quality_gate(candidate: Candidate, incumbent: ServingModel | None, history: DataFrame, *, holdout=None) -> GateResult`
+(uses `candidate.holdout_metrics["brier"]`, optional `prob_min/prob_max`; `GateResult.to_dict()` for evidence).
 
 ### `nvda.drift`  (step 4)
 `@dataclass DriftResult(detected: bool, actionable: bool, statistics: dict, thresholds: dict, window: dict, reasons: list[str])`
@@ -102,8 +107,9 @@ Tables: `decisions(session_id, event_id, payload_json, status, receipt_json, cre
 
 ### `nvda.client`  (step 4)
 `MarketClient(base_url, token, timeout)`: `get_session()`, `get_bars(limit)`, `post_prediction(payload)`,
-`post_agent_event(payload)` returning `(http_status|None, body|None, error|None)`; retry helper honoring deadline &
-Retry-After for 429/503/transport; no retry for 401/403/409/422.
+`post_agent_event(payload)` returning `Result(http_status|None, body|None, error|None, retry_after|None)` (`.ok`, `.retryable`);
+`send_with_retry(fn, deadline_utc, on_attempt=None, *, max_attempts=None)` honoring deadline (-2 s) & Retry-After (cap 5 s)
+for 429/5xx/transport; no retry for 401/403/409/413/422. Client is sync: call from async via `asyncio.to_thread`.
 
 ### `nvda.evidence`  (step 4)
 `JsonlLog(path).append(obj)` (fsync), `AgentTrace` writes agent_events.jsonl and enqueues central evidence (replay only),
@@ -124,6 +130,10 @@ Prometheus objects (default registry): `nvda_predictions_total{status}`, `nvda_d
 
 ### `nvda.api`  (step 3) — `create_app(settings=None) -> FastAPI`, app object `nvda.api:app`
 `/health`, `/ready`, `/prediction/latest`, `/metrics`, `/agent/status`. Lifespan starts the agent task.
+`create_app(settings=None, agent=None, start_agent=True)`. Agent construction: `nvda.agent.build_agent(settings)` if defined,
+else `Agent.from_settings(settings)`. API reads `agent.status()`, `agent.latest_payload` (dict|None or callable),
+optional `agent.is_ready()` (else ready = model_version not None and state not in STARTING/CONFIG_ERROR/ERROR),
+optional `agent.stop()`. Metrics helpers: `metrics.set_model_info(version, sha, kind)`, `record_prediction`, `record_retrain`.
 Entrypoint: `uvicorn nvda.api:app --host 0.0.0.0 --port 8000`.
 
 ### `mock/mock_server.py`  (step 5) — FastAPI app `mock.mock_server:app`, port 9000
