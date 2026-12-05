@@ -269,6 +269,9 @@ def create_app(settings: Settings | None = None, agent: Any = None, start_agent:
     @app.get("/control/info")
     def control_info():
         s = state["settings"]
+        live = getattr(state["agent"], "settings", None)  # the agent may have adopted a session
+        if s is not None and live is not None and getattr(live, "data_mode", None) == s.data_mode:
+            s = live
         return {"roll_no": _roll_no(), "mode": s.data_mode if s else None,
                 "session_id": s.session_id if s and s.is_replay else None,
                 "market_api_host": (control.urlparse(s.market_api_url).netloc
@@ -307,7 +310,7 @@ def create_app(settings: Settings | None = None, agent: Any = None, start_agent:
                 facts = await asyncio.to_thread(control.probe, url, token, sid)
             except control.ControlError as exc:
                 raise HTTPException(exc.status, str(exc))
-            sid = facts["session_id"]
+            sid = facts["session_id"]  # may be "" when the API has no session yet (agent adopts later)
             new = control.replay_settings(base, url, token, sid)
             await asyncio.to_thread(control.save_runtime, base, url, token, sid)
             await _halt()

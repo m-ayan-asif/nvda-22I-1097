@@ -30,9 +30,10 @@ class Settings:
     evidence_path: Path
     models_dir: Path
     mlflow_tracking_uri: str | None
-    # Hosted demo: the reviewer supplies only the market API URL; the token is then optional
-    # (no Authorization header is sent when it is empty). Env-configured replay still requires it.
-    token_optional: bool = False
+    # Hosted demo: the reviewer supplies only the market API URL. Token is then optional (no
+    # Authorization header when empty) and the agent follows the session the API reports
+    # (adopts it, including a later new session). Env-configured replay keeps the strict rules.
+    follow_session: bool = False
 
     @property
     def is_replay(self) -> bool:
@@ -45,8 +46,8 @@ class Settings:
             for name, value in (
                 ("ROLL_NO", self.roll_no),
                 ("MARKET_API_URL", self.market_api_url),
-                ("MARKET_API_TOKEN", self.market_api_token or self.token_optional),
-                ("SESSION_ID", self.session_id),
+                ("MARKET_API_TOKEN", self.market_api_token or self.follow_session),
+                ("SESSION_ID", self.session_id or self.follow_session),
             )
             if not value
         ]

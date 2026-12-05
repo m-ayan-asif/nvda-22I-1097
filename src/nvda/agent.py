@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import concurrent.futures
 import json
 import logging
@@ -449,10 +450,31 @@ class Agent:
                 return float(v)
         return float(self.settings.poll_seconds)
 
+    def _adopt_session(self, sid: str) -> None:
+        """Hosted demo (URL-only connect): follow the session the API reports. Safe because
+        decisions are keyed by (session_id, event_id) in the store, so a new session can never
+        reuse or overwrite an earlier session's accepted decisions."""
+        previous = self.settings.session_id
+        self.settings = dataclasses.replace(self.settings, session_id=sid)
+        for obj in (self.trace, self.plog, self._outbox):
+            if obj is not None and hasattr(obj, "settings"):
+                obj.settings = self.settings
+        self._warmup_done = False
+        self._closed_retry_done = set()
+        self.last_event_id = None
+        log.info("hosted demo: following session %r (was %r)", sid, previous)
+        self._record("FETCH", "SESSION_ADOPTED", details={"session_id": sid, "previous_session_id": previous},
+                     model_version=None, session_id=sid)
+
     # ------------------------------------------------------------------ phases
     async def _handle_session(self, sess: dict) -> bool:
         """Returns True when the session is FINISHED and processed."""
         sid = sess.get("session_id")
+        if sid != self.settings.session_id and getattr(self.settings, "follow_session", False):
+            if not isinstance(sid, str) or not sid.strip():
+                self.state = "WAITING"
+                return False  # hosted demo: no session reported yet, keep polling
+            self._adopt_session(sid)
         if sid != self.settings.session_id:
             key = str(sid)
             if key not in self._mismatch_logged:

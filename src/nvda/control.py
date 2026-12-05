@@ -81,9 +81,8 @@ def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
     body = res.body or {}
     remote_sid = body.get("session_id")
     if not session_id:
-        if not remote_sid or not _SESSION_RE.match(str(remote_sid)):
-            raise ControlError("market API /v1/session did not report a usable session_id", 502)
-        session_id = str(remote_sid)
+        # No session yet is fine: the agent follows /v1/session and adopts one when it appears.
+        session_id = str(remote_sid) if remote_sid and _SESSION_RE.match(str(remote_sid)) else ""
     elif remote_sid is not None and str(remote_sid) != session_id:
         raise ControlError("session id mismatch: the API reports a different active session", 400)
     return {"session_id": session_id, "phase": body.get("phase") or body.get("state"),
@@ -93,7 +92,7 @@ def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
 def replay_settings(base: Settings, url: str, token: str, session_id: str) -> Settings:
     return dataclasses.replace(base, data_mode="replay", market_api_url=url,
                                market_api_token=token or base.market_api_token or None,
-                               session_id=session_id, token_optional=True)
+                               session_id=session_id or None, follow_session=True)
 
 
 def offline_settings(base: Settings) -> Settings:
