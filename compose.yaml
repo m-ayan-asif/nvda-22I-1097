@@ -1,0 +1,175 @@
+# NVDA market-intelligence stack.  `docker compose up --build -d`
+# Mode switch is configuration-only: DATA_MODE=offline|replay in .env.
+# `docker compose down` keeps all named volumes (evidence, models, mlflow, prometheus, grafana).
+
+name: nvda
+
+x-app-env: &app-env
+  ROLL_NO: ${ROLL_NO:-}
+  DATA_MODE: ${DATA_MODE:-offline}
+  DATASET_PATH: ${DATASET_PATH:-/data/nvda.csv}
+  MARKET_API_URL: ${MARKET_API_URL:-}
+  MARKET_API_TOKEN: ${MARKET_API_TOKEN:-}
+  SESSION_ID: ${SESSION_ID:-}
+  POLL_SECONDS: ${POLL_SECONDS:-5}
+  BARS_LIMIT: ${BARS_LIMIT:-750}
+  EVIDENCE_PATH: ${EVIDENCE_PATH:-/evidence}
+  MODELS_DIR: ${MODELS_DIR:-/models}
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${APP_VERSION:-dev}
+    image: ${APP_IMAGE:-nvda-app}:${APP_VERSION:-dev}
+    env_file:
+      - path: .env
+        required: false
+    environment: *app-env
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ${HOST_DATASET:-./data/nvda.csv}:/data/nvda.csv:ro
+      - evidence:/evidence
+      - models:/models
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
+
+  mlflow:
+    build:
+      context: docker/mlflow
+      args:
+        MLFLOW_VERSION: ${MLFLOW_VERSION:-3.18.0}
+    image: nvda-mlflow:${MLFLOW_VERSION:-3.18.0}
+    environment:
+      # MLflow >= 3.5 rejects unknown Host headers; allow the compose service name and localhost.
+      MLFLOW_SERVER_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-mlflow,mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
+      MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: ${MLFLOW_CORS_ALLOWED_ORIGINS:-http://localhost:5000,http://127.0.0.1:5000}
+    ports:
+      - "${MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - mlflow:/mlflow
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:-v3.5.0}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    depends_on:
+      - alertmanager
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  alertmanager:
+    image: prom/alertmanager:${ALERTMANAGER_VERSION:-v0.28.1}
+    # Alertmanager does not expand env vars in its config: write the webhook to a file
+    # at startup (never logged, never in Git) and reference it via slack_api_url_file.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        if [ -n "$$SLACK_WEBHOOK_URL" ]; then
+          printf '%s' "$$SLACK_WEBHOOK_URL" > /tmp/slack_url
+        else
+          echo "WARNING: SLACK_WEBHOOK_URL is empty; Slack notifications will fail" >&2
+          printf '%s' "http://127.0.0.1:9/slack-webhook-not-configured" > /tmp/slack_url
+        fi
+        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+    environment:
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:-12.1.0}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/nvda.json
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Student-built mock of the instructor v1 contract (development only): `make dev`
+  mock-api:
+    profiles: ["dev"]
+    image: ${APP_IMAGE:-nvda-app}:${APP_VERSION:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["uvicorn", "mock.mock_server:app", "--host", "0.0.0.0", "--port", "9000"]
+    environment:
+      ROLL_NO: ${ROLL_NO:-}
+      MARKET_API_TOKEN: ${MARKET_API_TOKEN:-dev-token}
+      SESSION_ID: ${SESSION_ID:-mock-session}
+      DATASET_PATH: /data/nvda.csv
+      MOCK_SCENARIO: ${MOCK_SCENARIO:-clean}
+      MOCK_AUTO_SECONDS: ${MOCK_AUTO_SECONDS:-10}
+    ports:
+      - "${MOCK_PORT:-9000}:9000"
+    volumes:
+      - ${HOST_DATASET:-./data/nvda.csv}:/data/nvda.csv:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9000), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  evidence:
+  models:
+  mlflow:
+  prometheus:
+  grafana:

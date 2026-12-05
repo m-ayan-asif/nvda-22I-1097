@@ -1,0 +1,64 @@
+groups:
+  - name: nvda-data-and-model
+    rules:
+      - alert: NvdaDataValidationFailures
+        expr: increase(nvda_data_validation_failures_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          area: data-quality
+        annotations:
+          summary: "NVDA bars failed validation"
+          description: "{{ $value | printf \"%.0f\" }} validation failure(s) in the last 10 minutes on {{ $labels.instance }}. Invalid bars were excluded; check agent_events.jsonl and raw snapshots."
+
+      - alert: NvdaDriftDetected
+        expr: max(nvda_drift_detected) == 1
+        for: 0m
+        labels:
+          severity: warning
+          area: drift
+        annotations:
+          summary: "NVDA drift detected"
+          description: "Drift detector flagged a data or performance shift; automatic retraining should follow (see nvda_model_retrains_total)."
+
+      - alert: NvdaSubmissionFailures
+        expr: increase(nvda_submission_failures_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          area: submissions
+        annotations:
+          summary: "NVDA prediction submission failures"
+          description: "{{ $value | printf \"%.0f\" }} submission failure(s) to the central API in the last 10 minutes."
+
+      - alert: NvdaFallbackActive
+        expr: max(nvda_fallback_active) == 1
+        for: 30s
+        labels:
+          severity: warning
+          area: model-lifecycle
+        annotations:
+          summary: "NVDA serving a fallback model"
+          description: "Champion model unavailable; serving previous or baseline-fallback model."
+
+  - name: nvda-availability
+    rules:
+      - alert: NvdaAgentStalled
+        expr: (time() - max(nvda_agent_last_poll_timestamp_seconds)) > 120 and max(nvda_agent_last_poll_timestamp_seconds) > 0
+        for: 30s
+        labels:
+          severity: critical
+          area: agent
+        annotations:
+          summary: "NVDA agent has not polled for over 2 minutes"
+          description: "Last poll was {{ $value | humanizeDuration }} ago."
+
+      - alert: NvdaAppDown
+        expr: up{job="nvda-app"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          area: availability
+        annotations:
+          summary: "NVDA app is not reachable by Prometheus"
+          description: "Scrape of {{ $labels.instance }} failing for more than 30s."

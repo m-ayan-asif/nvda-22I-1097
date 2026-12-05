@@ -28,7 +28,7 @@ Key decisions (full rationale in DECISIONS.md):
 - **Gate:** candidate must be finite/in-range and not worse than incumbent (+0.005 Brier) nor baseline (+0.01) on a recent holdout; pass → atomic promote + reload + sha check; fail → keep incumbent.
 - **Offline mode:** loads/trains model, makes one local prediction on the last CSV bar, never contacts central API. Full loop demonstrated with replay mode against our own mock.
 - **Initial model:** trained on first start if the models volume is empty; logged to MLflow; `make train` available.
-- **Registry:** Docker Hub (CI secrets `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`).
+- **Registry:** GHCR `ghcr.io/m-ayan-asif/nvda-22i-1097`, pushed with the ephemeral `GITHUB_TOKEN` (no stored registry secrets).
 
 ## 3. README requirements graph
 ```mermaid
@@ -55,7 +55,7 @@ graph TD
 | 4 | Store, client, evidence outbox, drift, agent loop, retrain/promote, tests | 35m | 3 |
 | 5 | Mock instructor API + end-to-end scenario tests | 15m | contracts (parallel with 1–3) |
 | 6 | Dockerfile, compose, Prometheus rules, Alertmanager→Slack, Grafana dashboard | 25m | contracts (parallel); boot test after 4 |
-| 7 | GitHub Actions: test, build, Docker Hub publish | 10m | 6 |
+| 7 | GitHub Actions: test, build, GHCR publish | 10m | 6 |
 | 8 | README, DECISIONS, evidence export, submission.json, prompts.jsonl | 20m | all |
 | 9 | Buffer + individualized challenge (challenge.md) | 15m | — |
 
@@ -82,7 +82,8 @@ Out of scope: Kubernetes bonus (only if ahead at ~minute 200), customer UI.
 - Integration drift between agents → `docs/CONTRACTS.md` is binding.
 - Replay price basis may differ from 2013–2018 CSV → scale-free features, drift flags level jumps.
 - Few replay events → small-sample drift rules with minimum sample requirements.
-- Slack/Docker Hub credentials → user-managed, never in Git.
+- Slack webhook → user-managed, never in Git.
 
 ## Plan log
 - v1 (min ~65): initial plan.
+- v1.1 (min ~75): registry switched back from Docker Hub to GHCR (earlier confusion with GitHub Classroom); no secrets needed.
