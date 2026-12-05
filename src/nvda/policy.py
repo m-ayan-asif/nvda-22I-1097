@@ -27,8 +27,9 @@ DRIFT_REFERENCE_WINDOW = 250  # valid bars ending at the model's trained_through
 DRIFT_RECENT_WINDOW = 20      # most recent valid bars
 DRIFT_MIN_RECENT = 10         # minimum recent bars before data drift is evaluated
 VOL_RATIO_HIGH = 2.0          # recent/ref std of log returns
-VOL_RATIO_LOW = 0.5
-VOLUME_SHIFT_Z = 3.0          # |mean recent log-volume - ref mean| / (ref std / sqrt(n))... see drift.py
+VOL_RATIO_LOW = 0.35         # calibrated on dev CSV (DECISIONS.md "Drift detection")
+VOLUME_RECENT_WINDOW = 10     # most recent valid bars for the log-volume shift
+VOLUME_SHIFT_Z = 2.0          # |mean recent log1p(volume) - ref mean| / ref std (shift in reference-std units)
 KS_PVALUE = 0.01              # two-sample KS on log returns
 PERF_MIN_SETTLED = 10         # matured predictions needed for performance drift
 PERF_BRIER_MARGIN = 0.05      # rolling model Brier > baseline Brier + margin => bias alert

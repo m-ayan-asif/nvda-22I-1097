@@ -100,6 +100,9 @@ meta.json must contain `model_sha256` (sha of model.joblib).
 `check_drift(history: DataFrame, trained_through: str, settled: list[dict], last_alert_event_index: int | None,
 event_index: int) -> DriftResult`
 
+Step-4 notes: `DriftResult.to_dict()`; `baseline_prob_at(history, as_of)`; new policy constant
+`VOLUME_RECENT_WINDOW`; `VOLUME_SHIFT_Z` is now a shift in reference-std units (calibration in DECISIONS.md).
+
 ### `nvda.store`  (step 4) — SQLite (WAL) at EVIDENCE_PATH/state.db
 Tables: `decisions(session_id, event_id, payload_json, status, receipt_json, created_at, UNIQUE(session_id,event_id))`,
 `history(date PRIMARY KEY, open, high, low, close, volume)`, `settled(session_id, event_id, as_of, target_date, probability_up, label, brier)`,
@@ -121,6 +124,11 @@ Evidence payload capped < 64 KiB; evidence_id <= 128 chars, deterministic `{even
 with fields `roll_no,last_event_id,state,last_action,model_version,drift_detected,last_receipt_id`.
 States: STARTING, CONFIG_ERROR, OFFLINE_READY, WAITING, PROCESSING, SUBMITTED, CLOSED, FINISHED, ERROR.
 Offline mode: one local prediction for the last CSV bar (logged, never submitted). Retraining in a child process.
+Step-4 actual: `Agent(settings, registry=None, store=None, client=None, metrics=nvda.metrics, *, transport=None,
+poll_interval=None, use_process=True, outbox_interval=None)`; `Agent.from_settings(settings, **kw)`, `build_agent(settings)`,
+`async run()`, `stop()`, `status()`, `latest_payload` (property), `is_ready()`. CLI: `python -m nvda.agent train`
+(visible history from state.db merged over the dev CSV -> train -> gate -> promote) and `python -m nvda.agent run`.
+Details in docs/AGENT.md.
 
 ### `nvda.metrics`  (step 3)
 Prometheus objects (default registry): `nvda_predictions_total{status}`, `nvda_data_validation_failures_total`,

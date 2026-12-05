@@ -76,3 +76,57 @@ Each training run also creates a version of the registered model `nvda-direction
 `model.joblib`), and promotion sets its `champion` alias. Deployed artifacts are copied to `evidence/models/<version>/`
 (model.joblib + meta.json, hash-checked); the manifests' `model_path` points there and `runtime_model_path` keeps the
 `MODELS_DIR` path. The promotion pointer is exported to `evidence/promotion_record.json`.
+
+## Drift detection (`nvda.drift`, step 4)
+**Method.** Data drift compares the last `DRIFT_RECENT_WINDOW`=20 valid bars with a reference of up to
+`DRIFT_REFERENCE_WINDOW`=250 valid bars ending at the serving model's `trained_through` and strictly before the recent
+window (no overlap). Three statistics, any one triggers:
+- volatility ratio = std(recent log returns)/std(reference log returns), drift if > `VOL_RATIO_HIGH`=2.0 or < `VOL_RATIO_LOW`=0.35;
+- log-volume shift = |mean log1p(volume) over the last `VOLUME_RECENT_WINDOW`=10 bars - reference mean| / reference std,
+  drift if > `VOLUME_SHIFT_Z`=2.0 (shift in reference-std units);
+- two-sample KS test of recent vs reference log returns, drift if p < `KS_PVALUE`=0.01.
+
+Performance/bias drift: rolling Brier of the last 20 *matured* PREDICTED records vs the instructor-rule baseline
+(UP rate of the previous 60 valid labels, clipped [0.05,0.95]) on the same events; drift if model Brier > baseline
+Brier + `PERF_BRIER_MARGIN`=0.05. Requires `PERF_MIN_SETTLED`=10 settled records.
+**Sample requirements:** data drift needs >= `DRIFT_MIN_RECENT`=10 recent and >= 60 reference bars; below that each
+statistic is reported `insufficient` and cannot trigger (DRIFT_CHECK outcome `INSUFFICIENT_DATA`). Drift only sees
+validated history, so malformed rows are a data-quality issue (VALIDATE/INVALID_DATA), never drift evidence.
+
+**Calibration (dev CSV, rolling every trading day 2014-01-02..2018-02-07, 959 days, reference ending at that day).**
+First draft (VOL_RATIO_LOW 0.5, volume z with standard error std/sqrt(n), threshold 3) fired on 6.3% of days from
+the volatility ratio alone and the SE-based volume z fired on **28.9%** of days (daily volume is strongly autocorrelated,
+so std/sqrt(n) is far too small). Changes: volume shift measured in reference-std units over the last 10 bars
+(clean q95=1.44, q99=2.36 -> threshold 2.0: 1.6% of days); VOL_RATIO_LOW 0.5 -> 0.35 (clean q01 = 0.39; calm
+periods are not harmful to a calibrated model). Final: **detected on 4.8% of days (46/959)**; per statistic
+vol_ratio 29, volume_shift 15, KS 11 days; with edge-triggering + cooldown only **13 actionable alerts in 959 days
+(~3.4/year)**. Mock: `clean` 30 events -> 0 detections; `vol_shock` (x3 returns from event 10) -> detected at event 10
+(delay 0); `volume_shock` (x5 volume from event 10) -> detected at event 16 (delay 6, the 10-bar mean needs ~7
+shocked bars). The vol_shock detection -> retrain path is asserted in tests/test_agent.py::test_vol_shock_triggers_retrain_and_gate.
+
+## Reaction to drift (`nvda.agent`, step 4)
+- **Edge-triggered:** `actionable = detected and (no active alert or >= DRIFT_COOLDOWN_EVENTS=5 events since the last
+  actionable alert)`. The alert re-arms when a check is clean. A persistent shift therefore retrains at most every 5
+  events, which matches `RETRAIN_MIN_NEW_LABELS`=5 new labels per retrain.
+- **Immediate mitigation:** while the alert is active, the served probability is shrunk toward the baseline,
+  `p = 0.5*p_model + 0.5*p_baseline` (`DRIFT_SHRINK_WEIGHT`), recorded in PREDICT details (p_model, p_baseline, weight,
+  p_final). Shrinkage stops when a candidate trained on post-shift data is promoted or drift disappears. We never
+  abstain for drift alone (DRIFT_UNSAFE unused): a shrunk forecast scores better than an abstention (Brier 1.0).
+- **Mandatory retrain:** every actionable alert records RETRAIN_REQUESTED (details: trigger DRIFT_CHECK evidence_id,
+  label counts) and starts training in the background (ProcessPoolExecutor(1, spawn) so polling/submission never
+  block; falls back to a thread if the pool cannot start). TRAIN details carry data version
+  (`history-sha256:<canonical hash of the visible history>`), data_sha256, label cutoff (= trained_through) and the
+  MLflow run id; QUALITY_CHECK carries `GateResult.to_dict()`; PROMOTE carries old/new version+sha and
+  `serving_verified` (reloaded artifact sha == candidate sha); REJECT keeps the incumbent.
+- **Blocked / resume:** if labeled rows < `MIN_TRAIN_ROWS` or new labels since the incumbent's cutoff <
+  `RETRAIN_MIN_NEW_LABELS`, RETRAIN_REQUESTED is recorded with outcome BLOCKED and the counts, `retrain_pending` is
+  persisted in SQLite and `nvda_model_retrains_total{outcome="blocked"}` increments once; every later OPEN event
+  re-checks and resumes automatically (outcome STARTED, `resumed: true`, same trigger evidence id). A request that
+  arrives while a retrain runs is QUEUED the same way. One retrain at a time.
+- **Bootstrap:** when the registry has no champion at startup, a model is trained on the dev CSV (+ stored history)
+  and promoted without an incumbent comparison (there is none; serving the baseline-fallback would be the only
+  alternative). The gate is still run and recorded (QUALITY_CHECK outcome `RECORDED_BOOTSTRAP`).
+- **Warm-up:** WAITING bars are validated and merged; if they extend the champion's cutoff by >= 5 labels a
+  session-level (event_id null) retrain is requested.
+- **Validation metric:** `nvda_data_validation_failures_total` increments by the number of failing bar issues per
+  snapshot (summary rules `as_of_mismatch`, `latest_invalid`, `not_ascending` and harmless `duplicate_identical` excluded).
