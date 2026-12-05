@@ -46,9 +46,6 @@ pre{white-space:pre-wrap;word-break:break-all;margin:0;font-size:12px;max-height
  <h2>Connect the market API</h2>
  <p>Enter the market API base URL. The service checks it with <code>/v1/session</code>, picks up the active session, switches to replay mode and runs the full loop on its own.</p>
  <label for="url">Market API base URL</label><input id="url" placeholder="https://market-api.example" required>
- <details style="margin-top:10px"><summary style="color:var(--mute);cursor:pointer;font-size:12.5px">Advanced (optional)</summary>
- <label for="token">Bearer token (blank = server default / none)</label><input id="token" type="password">
- <label for="sid">Session ID (blank = use the API's active session)</label><input id="sid"></details>
  <div id="keyrow" style="display:none"><label for="ckey">Control key</label><input id="ckey" type="password"></div>
  <div id="err"></div>
  <div class="row"><button type="button" class="sec" id="cancel">Just browse</button><button type="submit" id="go">Validate and start</button></div>
@@ -75,9 +72,9 @@ async function refresh(){
 }
 $('form').onsubmit=async ev=>{ev.preventDefault();$('err').textContent='';$('go').disabled=true;$('go').textContent='Checking...';
  const h={'Content-Type':'application/json'};if($('ckey').value)h['X-Control-Key']=$('ckey').value;
- const [st,b]=await j('/control/start',{method:'POST',headers:h,body:JSON.stringify({market_api_url:$('url').value,market_api_token:$('token').value,session_id:$('sid').value})});
+ const [st,b]=await j('/control/start',{method:'POST',headers:h,body:JSON.stringify({market_api_url:$('url').value})});
  $('go').disabled=false;$('go').textContent='Validate and start';
- if(st===200){$('token').value='';show(false);refresh()}else{$('err').textContent=b.detail||b.message||('HTTP '+st)}};
+ if(st===200){show(false);refresh()}else{$('err').textContent=b.detail||b.message||('HTTP '+st)}};
 $('cancel').onclick=()=>show(false);$('openBtn').onclick=()=>show(true);
 $('stopBtn').onclick=async()=>{if(!confirm('Stop the replay agent and return to offline mode?'))return;
  const h={};if($('ckey').value)h['X-Control-Key']=$('ckey').value;const [st,b]=await j('/control/stop',{method:'POST',headers:h});
