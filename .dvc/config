@@ -3,3 +3,7 @@
     autostage = false
 ['remote "localstore"']
     url = ../dvc-store
+['remote "azure"']
+    url = azure://nvda-dvc/store
+    account_name = nvda22i1097dvc
+    allow_anonymous_login = true
