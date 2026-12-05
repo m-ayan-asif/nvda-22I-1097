@@ -40,6 +40,7 @@ ARTIFACT = "model.joblib"
 META = "meta.json"
 BASELINE_DIR = "baseline-fallback"
 MLFLOW_MODEL_NAME = "nvda-direction"
+MLFLOW_TIMEOUT_S = 10.0
 
 
 class PromotionError(Exception):
@@ -269,9 +270,10 @@ class ModelRegistry:
             old = self.current()
             old_champion = (old or {}).get("champion")
             previous = old_champion if old_champion != candidate.version else (old or {}).get("previous")
-            entry = {"action": "promote", "at": utc_now_iso(), "champion": candidate.version,
-                     "previous": previous, "sha256": actual, "reason": reason,
-                     "mlflow_run_id": candidate.mlflow_run_id}
+            now = utc_now_iso()
+            entry = {"action": "promote", "at": now, "promoted_at": now, "version": candidate.version,
+                     "champion": candidate.version, "previous": previous, "sha256": actual,
+                     "reason": reason, "mlflow_run_id": candidate.mlflow_run_id}
             self._write_pointer(candidate.version, previous, entry)
             try:
                 serving = self.load_version(candidate.version, "champion")
@@ -283,7 +285,19 @@ class ModelRegistry:
                 else:
                     self.pointer_path.unlink(missing_ok=True)
                 raise PromotionError(f"post-promotion verification failed: {exc}") from exc
-        self._mlflow_mark_champion(candidate.mlflow_run_id)
+        try:
+            ml = self._mlflow_mark_champion(candidate.mlflow_run_id, candidate.version)
+        except Exception as exc:  # pragma: no cover - defensive, must never raise
+            ml = {"status": "failed", "error": str(exc)[:300]}
+        serving.meta = {**serving.meta, "mlflow_promotion": ml}
+        with self._lock:
+            try:
+                cur = self.current()
+                if cur and cur.get("history") and cur["history"][-1].get("at") == entry["at"]:
+                    cur["history"][-1]["mlflow"] = ml
+                    atomic_write_json(self.pointer_path, cur)
+            except Exception as exc:
+                log.warning("could not record mlflow status in history: %s", exc)
         return serving
 
     def rollback(self, reason: str = "rollback") -> ServingModel:
@@ -293,33 +307,54 @@ class ModelRegistry:
             if not prev:
                 raise PromotionError("no previous model to roll back to")
             serving = self.load_version(prev, "champion")  # verify before swapping
-            entry = {"action": "rollback", "at": utc_now_iso(), "champion": prev,
+            now = utc_now_iso()
+            entry = {"action": "rollback", "at": now, "promoted_at": now, "version": prev,
+                     "mlflow_run_id": serving.meta.get("mlflow_run_id"), "champion": prev,
                      "previous": cur.get("champion"), "sha256": serving.sha256, "reason": reason}
             self._write_pointer(prev, cur.get("champion"), entry)
             return serving
 
-    # ---- MLflow (best effort, never raises, never blocks the caller) ---------
-    def _mlflow_mark_champion(self, run_id: str | None) -> None:
+    # ---- MLflow (synchronous, bounded wait, best effort: never raises) ------
+    def _mlflow_mark_champion(self, run_id: str | None, version: str | None = None,
+                              timeout: float = MLFLOW_TIMEOUT_S) -> dict:
+        """Tag the run champion and set registered-model alias ``champion``.
+
+        Runs in a worker thread joined with ``timeout`` so an unreachable server
+        cannot stall the agent. Returns a status dict recorded in the history.
+        """
         if not run_id:
-            return
+            return {"status": "skipped", "reason": "no mlflow_run_id"}
         uri = self.mlflow_tracking_uri or os.environ.get("MLFLOW_TRACKING_URI")
+        result: dict = {"status": "timeout", "run_id": run_id, "model_name": MLFLOW_MODEL_NAME}
 
         def _work() -> None:
             try:
-                os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "1")
+                os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
                 os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "5")
                 from mlflow.tracking import MlflowClient
 
                 client = MlflowClient(tracking_uri=uri) if uri else MlflowClient()
                 client.set_tag(run_id, "champion", "true")
                 client.set_tag(run_id, "promoted_at", utc_now_iso())
+                if version:
+                    client.set_tag(run_id, "serving_version", version)
+                result.update(status="tagged")
                 try:
-                    mvs = client.search_model_versions(f"run_id='{run_id}'")
-                    for mv in mvs:
-                        client.set_registered_model_alias(mv.name, "champion", mv.version)
+                    mvs = client.search_model_versions(f"name='{MLFLOW_MODEL_NAME}' and run_id='{run_id}'")
+                    if mvs:
+                        mv = max(mvs, key=lambda m: int(m.version))
+                        client.set_registered_model_alias(MLFLOW_MODEL_NAME, "champion", mv.version)
+                        result.update(status="aliased", registered_version=str(mv.version))
+                    else:
+                        result["alias_error"] = "no registered model version for run"
                 except Exception as exc:
-                    log.info("mlflow alias not set: %s", exc)
+                    result["alias_error"] = str(exc)[:300]
             except Exception as exc:
-                log.warning("mlflow champion tag failed (ignored): %s", exc)
+                result.update(status="failed", error=str(exc)[:300])
 
-        threading.Thread(target=_work, name="mlflow-champion", daemon=True).start()
+        t = threading.Thread(target=_work, name="mlflow-champion", daemon=True)
+        t.start()
+        t.join(timeout)
+        if result["status"] in ("failed", "timeout"):
+            log.warning("mlflow champion marking %s (ignored): %s", result["status"], result.get("error"))
+        return dict(result)

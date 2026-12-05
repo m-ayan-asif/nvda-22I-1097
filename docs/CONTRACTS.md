@@ -93,7 +93,7 @@ meta.json must contain `model_sha256` (sha of model.joblib).
 ### `nvda.gate`  (step 3)
 `@dataclass GateResult(passed: bool, criteria: dict, candidate: dict, incumbent: dict, baseline: dict, reasons: list[str])`
 `quality_gate(candidate: Candidate, incumbent: ServingModel | None, history: DataFrame, *, holdout=None) -> GateResult`
-(uses `candidate.holdout_metrics["brier"]`, optional `prob_min/prob_max`; `GateResult.to_dict()` for evidence).
+(uses `candidate.holdout_metrics["brier"]` only if its `start/end/n` equal the gate holdout, else `holdout_mismatch`; without start/end it scores the artifact on the gate holdout. Unscorable real incumbent -> fail `incumbent_unscorable`. `GateResult.to_dict()` for evidence).
 
 ### `nvda.drift`  (step 4)
 `@dataclass DriftResult(detected: bool, actionable: bool, statistics: dict, thresholds: dict, window: dict, reasons: list[str])`

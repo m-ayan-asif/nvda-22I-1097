@@ -70,6 +70,7 @@ def test_endpoints_with_fake_agent(tmp_path):
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
         for name in REQUIRED_METRICS:
             assert name in r.text, name
+        assert "_created" not in r.text
         for r2 in (c.get("/health"), c.get("/agent/status"), c.get("/ready"), r):
             assert "supersecret" not in r2.text
     assert agent.ran

@@ -6,7 +6,11 @@ ones required by the lab README (verified in tests/test_api.py).
 """
 from __future__ import annotations
 
+import prometheus_client
 from prometheus_client import Counter, Gauge, Histogram
+
+# No *_created series (must run before any metric is created).
+prometheus_client.disable_created_metrics()
 
 # ---- Required -----------------------------------------------------------------
 PREDICTIONS = Counter(

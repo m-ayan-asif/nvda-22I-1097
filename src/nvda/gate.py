@@ -69,10 +69,17 @@ def baseline_probs(y_all: np.ndarray, start: int) -> np.ndarray:
 
 
 def build_holdout(history: "pd.DataFrame") -> tuple["pd.DataFrame", np.ndarray, list[str], np.ndarray]:
-    """Returns (X_holdout, y_holdout, holdout_dates, y_all) via nvda.features.training_frame."""
-    from nvda.features import training_frame
+    """Returns (X_holdout, y_holdout, holdout_dates, y_all).
 
-    X, y, dates, _tt = training_frame(history)
+    History is validated first exactly as nvda.train does (validate_bars on the
+    bars, keep only valid rows) so the gate's holdout rows match the candidate's.
+    """
+    from nvda.data import frame_to_bars
+    from nvda.features import training_frame
+    from nvda.validation import validate_bars
+
+    valid = validate_bars(frame_to_bars(history), None).valid
+    X, y, dates, _tt = training_frame(valid)
     y_all = np.asarray(y, dtype=float)
     if len(y_all) == 0:
         raise ValueError("no complete labeled feature rows for holdout")
@@ -80,12 +87,27 @@ def build_holdout(history: "pd.DataFrame") -> tuple["pd.DataFrame", np.ndarray, 
     return X.iloc[-n:], y_all[-n:], [str(d)[:10] for d in list(dates)[-n:]], y_all
 
 
-def _incumbent_probs(incumbent: "ServingModel", X: "pd.DataFrame") -> np.ndarray:
-    Xi = X[incumbent.feature_columns] if incumbent.feature_columns else X
-    p = np.asarray(incumbent.model.predict_proba(Xi), dtype=float)
+def _model_probs(model: Any, feature_columns: list | None, X: "pd.DataFrame") -> np.ndarray:
+    Xi = X[list(feature_columns)] if feature_columns else X
+    p = np.asarray(model.predict_proba(Xi), dtype=float)
     if p.ndim == 2:
         p = p[:, 1]
+    if not np.all(np.isfinite(p)):
+        raise ValueError("non-finite probabilities")
     return np.clip(p, *policy.PROB_CLIP)
+
+
+def _incumbent_probs(incumbent: "ServingModel", X: "pd.DataFrame") -> np.ndarray:
+    return _model_probs(incumbent.model, incumbent.feature_columns, X)
+
+
+def _score_candidate_artifact(candidate: "Candidate", Xh, yh) -> tuple[float, float, float]:
+    import joblib
+
+    art = joblib.load(candidate.artifact_path)
+    model, cols = (art.get("model"), art.get("feature_columns")) if isinstance(art, dict) else (art, None)
+    p = _model_probs(model, cols, Xh)
+    return brier(p, yh), float(p.min()), float(p.max())
 
 
 def quality_gate(
@@ -100,6 +122,42 @@ def quality_gate(
     criteria: dict[str, dict] = {}
     hm = dict(candidate.holdout_metrics or {})
     cand_brier = hm.get("brier")
+
+    # Gate holdout (validated history, last GATE_HOLDOUT labeled rows)
+    holdout_info: dict = {}
+    try:
+        Xh, yh, hdates, y_all = holdout if holdout is not None else build_holdout(history)
+        holdout_info = {"n": int(len(yh)), "start": hdates[0] if hdates else None,
+                        "end": hdates[-1] if hdates else None}
+    except Exception as exc:
+        Xh = yh = y_all = None
+        reasons.append(f"holdout_unavailable: {exc}")
+
+    # 0. candidate evaluated on the same holdout rows as incumbent/baseline.
+    # Preferred: the candidate's out-of-sample holdout Brier (model fit before the
+    # holdout) after checking its start/end equal the gate's. If train did not
+    # record the window, score the saved artifact on the gate holdout instead
+    # (in-sample for the refit artifact -> recorded as such).
+    c_start, c_end = hm.get("start"), hm.get("end")
+    brier_source = "candidate.holdout_metrics (out-of-sample)"
+    if c_start is not None or c_end is not None:
+        g_start, g_end = holdout_info.get("start"), holdout_info.get("end")
+        match = bool(yh is not None and str(c_start)[:10] == g_start and str(c_end)[:10] == g_end
+                     and int(hm.get("n", len(yh))) == len(yh))
+        criteria["holdout_matches_gate"] = {"value": {"start": c_start, "end": c_end, "n": hm.get("n")},
+                                            "threshold": holdout_info, "passed": match}
+        if not match:
+            reasons.append(f"holdout_mismatch: candidate {c_start}..{c_end} != gate "
+                           f"{holdout_info.get('start')}..{holdout_info.get('end')}")
+    elif yh is not None:
+        try:
+            cand_brier, pmin, pmax = _score_candidate_artifact(candidate, Xh, yh)
+            hm.update(brier=cand_brier, prob_min=pmin, prob_max=pmax)
+            brier_source = "artifact scored on gate holdout (in-sample for refit artifact)"
+        except Exception as exc:
+            cand_brier = None
+            reasons.append(f"candidate_unscorable: {exc}")
+    criteria["candidate_brier_source"] = {"value": brier_source, "passed": True}
 
     # 1. finite & in range
     range_ok = _finite01(cand_brier)
@@ -121,15 +179,6 @@ def quality_gate(
     if not tt_ok:
         reasons.append(f"trained_through {tt} exceeds last history date {last_date}")
 
-    # Holdout for baseline / incumbent
-    holdout_info: dict = {}
-    try:
-        Xh, yh, hdates, y_all = holdout if holdout is not None else build_holdout(history)
-        holdout_info = {"n": int(len(yh)), "start": hdates[0] if hdates else None,
-                        "end": hdates[-1] if hdates else None}
-    except Exception as exc:
-        Xh = yh = y_all = None
-        reasons.append(f"holdout could not be built: {exc}")
 
     # 3. vs baseline
     baseline: dict = {"brier": None, "window": policy.BASELINE_WINDOW, **holdout_info}
@@ -158,13 +207,13 @@ def quality_gate(
             if not i_ok:
                 reasons.append(f"candidate Brier {cand_brier} > incumbent threshold {i_thr}")
         except Exception as exc:
-            # Incumbent cannot be scored on current features: compare vs baseline only.
+            # Fail closed: a real incumbent we cannot score must not be replaced blindly.
             inc["error"] = str(exc)
-            i_ok = True
-            reasons.append(f"incumbent not evaluable ({exc}); baseline comparison only")
+            i_ok = False
+            reasons.append(f"incumbent_unscorable: {exc}")
         criteria["brier_vs_incumbent"] = {"value": cand_brier, "incumbent": inc["brier"],
                                           "delta": policy.GATE_MAX_DELTA_VS_INCUMBENT, "threshold": i_thr,
-                                          "passed": i_ok, "applied": "error" not in inc}
+                                          "passed": i_ok, "applied": True}
     else:
         criteria["brier_vs_incumbent"] = {"applied": False, "passed": True,
                                           "note": "no incumbent or incumbent is baseline-fallback"}
@@ -174,6 +223,6 @@ def quality_gate(
             "trained_through": tt, "data_version": candidate.data_version,
             "mlflow_run_id": candidate.mlflow_run_id, "holdout_metrics": hm, "holdout": holdout_info}
     if passed:
-        reasons = [r for r in reasons if "not evaluable" in r] + ["all criteria passed"]
+        reasons = ["all criteria passed"]
     return GateResult(passed=passed, criteria=criteria, candidate=cand, incumbent=inc,
                       baseline=baseline, reasons=reasons)

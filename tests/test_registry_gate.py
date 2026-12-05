@@ -25,8 +25,11 @@ class ConstModel:
         return np.column_stack([np.full(n, 1 - self.p), np.full(n, self.p)])
 
 
+HOLD_DATES = list(pd.bdate_range("2020-01-01", periods=policy.GATE_HOLDOUT).strftime("%Y-%m-%d"))
+
+
 def make_candidate(tmp_path, version: str, p: float = 0.55, brier: float = 0.24,
-                   trained_through: str = "2020-01-10"):
+                   trained_through: str = "2020-01-10", window: bool = True):
     d = tmp_path / "staging" / version
     d.mkdir(parents=True)
     path = d / "model.joblib"
@@ -37,7 +40,9 @@ def make_candidate(tmp_path, version: str, p: float = 0.55, brier: float = 0.24,
                                              "trained_through": trained_through}))
     return SimpleNamespace(version=version, artifact_path=path, model_sha256=sha,
                            trained_through=trained_through, data_sha256="ab" * 32, data_version="v1",
-                           metrics={}, holdout_metrics={"brier": brier}, mlflow_run_id=None, params={"p": p})
+                           metrics={},
+                           holdout_metrics=({"brier": brier, "n": len(HOLD_DATES), "start": HOLD_DATES[0],
+                                             "end": HOLD_DATES[-1]} if window else {"brier": brier}), mlflow_run_id=None, params={"p": p})
 
 
 def history_df(n: int = 120) -> pd.DataFrame:
@@ -45,7 +50,8 @@ def history_df(n: int = 120) -> pd.DataFrame:
     close = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, n)))
     dates = pd.bdate_range("2020-01-01", periods=n).strftime("%Y-%m-%d")
     return pd.DataFrame({"date": dates, "open": close, "high": close * 1.01, "low": close * 0.99,
-                         "close": close, "volume": 1_000_000})
+                         "close": close,
+                         "volume": rng.integers(500_000, 2_000_000, n)})
 
 
 def test_promotion_swaps_pointer_and_keeps_previous(tmp_path):
@@ -110,8 +116,7 @@ def _holdout(n: int = policy.GATE_HOLDOUT, total: int = 200):
     rng = np.random.default_rng(1)
     y_all = (rng.random(total) < 0.55).astype(float)
     X = pd.DataFrame({"f1": np.zeros(n)})
-    dates = list(pd.bdate_range("2020-01-01", periods=n).strftime("%Y-%m-%d"))
-    return X, y_all[-n:], dates, y_all
+    return X, y_all[-n:], list(HOLD_DATES[:n]), y_all
 
 
 def _brier_const(p, y):
@@ -163,3 +168,57 @@ def test_gate_baseline_fallback_incumbent_compares_baseline_only(tmp_path):
     cand = make_candidate(tmp_path, "m4", brier=0.2)
     res = quality_gate(cand, inc, history_df(), holdout=hold)
     assert res.passed and res.criteria["brier_vs_incumbent"]["applied"] is False
+
+
+class BrokenModel:
+    def predict_proba(self, X):
+        raise RuntimeError("feature schema changed")
+
+
+def test_gate_fails_closed_when_incumbent_unscorable(tmp_path):
+    from nvda.registry import ServingModel
+
+    inc = ServingModel(version="m0", model=BrokenModel(), sha256="0" * 64, trained_through="2020-01-01",
+                       kind="champion", feature_columns=["f1"])
+    res = quality_gate(make_candidate(tmp_path, "m5", brier=0.1), inc, history_df(), holdout=_holdout())
+    assert not res.passed
+    assert any(r.startswith("incumbent_unscorable") for r in res.reasons)
+
+
+def test_gate_rejects_holdout_mismatch(tmp_path):
+    cand = make_candidate(tmp_path, "m6", brier=0.1)
+    cand.holdout_metrics["start"] = "1999-01-01"
+    res = quality_gate(cand, None, history_df(), holdout=_holdout())
+    assert not res.passed and res.criteria["holdout_matches_gate"]["passed"] is False
+    assert any(r.startswith("holdout_mismatch") for r in res.reasons)
+
+
+def test_gate_scores_artifact_when_no_window_recorded(tmp_path):
+    hold = _holdout()
+    cand = make_candidate(tmp_path, "m7", p=0.55, brier=0.0, window=False)  # claimed brier ignored
+    res = quality_gate(cand, None, history_df(), holdout=hold)
+    assert res.candidate["holdout_metrics"]["brier"] == pytest.approx(_brier_const(0.55, hold[1]))
+    assert "artifact" in res.criteria["candidate_brier_source"]["value"]
+
+
+def test_build_holdout_validates_history():
+    from nvda.gate import build_holdout
+
+    h = history_df(200)
+    bad = h.copy()
+    bad.loc[150, "close"] = -1.0  # invalid bar must be dropped, not used
+    X, y, dates, _ = build_holdout(bad)
+    assert h.loc[150, "date"] not in dates
+    assert len(y) == len(dates) <= policy.GATE_HOLDOUT
+
+
+def test_promotion_history_record(tmp_path):
+    reg = ModelRegistry(tmp_path / "models")
+    c = make_candidate(tmp_path, "m1")
+    c.mlflow_run_id = None
+    s = reg.promote(c)
+    h = reg.history()[-1]
+    for k in ("promoted_at", "version", "sha256", "mlflow_run_id"):
+        assert k in h
+    assert h["sha256"] == c.model_sha256 and h["mlflow"]["status"] == "skipped"
+    assert s.meta["mlflow_promotion"]["status"] == "skipped"
