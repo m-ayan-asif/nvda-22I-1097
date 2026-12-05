@@ -10,3 +10,4 @@ mlflow.db
 *.log
 .DS_Store
 # DVC-managed data files are ignored by data/.gitignore
+projectReport.md

@@ -22,7 +22,9 @@ from nvda.gate import GateResult
 from nvda.registry import ModelRegistry
 from nvda.train import train_candidate
 
-DATASET = str(Path(__file__).resolve().parent.parent / "data" / "nvda.csv")
+from tests.dataset import DATASET, HAVE_DATASET
+
+pytestmark = pytest.mark.skipif(not HAVE_DATASET, reason="data/nvda.csv missing (run `dvc pull -r azure-public`)")
 TOKEN, ROLL, SID = "test-token", "22I-1097", "demo-01"
 
 

@@ -51,7 +51,8 @@ Requirements: Docker with Compose v2. For running on the host: [uv](https://docs
 
 ```bash
 cp .env.example .env          # edit ROLL_NO / DATA_MODE / SLACK_WEBHOOK_URL; replay credentials come from the instructor
-uv run dvc pull               # materialise data/nvda.csv from the packaged DVC remote (the app mounts it read-only)
+uv run dvc pull -r azure-public   # materialise data/nvda.csv from the Azure-hosted DVC remote (the app mounts it read-only; `make up` does this automatically if the file is missing)
+# If you ran compose BEFORE pulling, Docker may have created an empty directory data/nvda.csv: `rm -rf data/nvda.csv` and pull again.
 docker compose up --build -d  # same command in both modes (or: make up)
 docker compose ps             # all services become healthy (the app takes about 1-2 minutes on first boot)
 ```
@@ -77,7 +78,7 @@ docker compose ps             # all services become healthy (the app takes about
 | `make docker-train` | `docker compose exec app make train`, which trains against the deployment's volumes and MLflow. |
 | `make up` / `make dev` / `make down` | Start (configured mode) / start the replay-against-mock stack / stop (volumes kept). |
 | `make logs`, `make ps`, `make config` | Follow app logs, show service status, validate `compose.yaml`. |
-| `make data` | `dvc pull` from the default remote. |
+| `make data` | `dvc pull` from the Azure-hosted remote (`azure-public`), falling back to the in-repo `localstore`. |
 | `make export-evidence` | Copy runtime evidence out of the running app container (see [Evidence](#evidence)). |
 
 ## Endpoints

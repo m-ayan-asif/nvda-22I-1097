@@ -15,12 +15,13 @@ alertmanager_notifications_failed_total{integration="slack",reason="serverError"
 alertmanager_notifications_total{integration="slack"} 1
 ```
 
-## Alertmanager route/receiver (from monitoring/alertmanager/alertmanager.yml)
+## Alertmanager route/receiver (current monitoring/alertmanager/alertmanager.yml; webhook is read from a file written at container start from the private SLACK_WEBHOOK_URL)
 ```yaml
 # The Slack webhook is injected at container start into /tmp/slack_url (see compose.yaml);
 # it is never stored in this file or in Git.
 global:
   resolve_timeout: 5m
+  slack_api_url_file: /tmp/slack_url
 
 route:
   receiver: slack-nvda

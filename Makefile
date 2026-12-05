@@ -20,7 +20,8 @@ test: ## Run the test suite (host or inside the app container)
 train: ## Train a candidate on visible data, gate it and promote if it passes
 	$(PYTHON) -m nvda.agent train
 
-up: ## Build and start the full stack (mode chosen by DATA_MODE in .env)
+up: ## Build and start the full stack (mode chosen by DATA_MODE in .env); fetches the dataset first if missing
+	@test -f data/nvda.csv || { echo ">> data/nvda.csv missing: running 'make data' (dvc pull from Azure)"; rm -rf data/nvda.csv; $(MAKE) data; }
 	$(COMPOSE) up --build -d
 
 dev: ## Start the stack in replay mode against the local mock API (profile dev)

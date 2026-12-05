@@ -9,7 +9,9 @@ from mock.mock_server import (
 
 H = {"Authorization": "Bearer test-token"}
 HEX = "a" * 64
-DATASET = str(Path(__file__).resolve().parent.parent / "data" / "nvda.csv")
+from tests.dataset import DATASET, HAVE_DATASET
+
+pytestmark = pytest.mark.skipif(not HAVE_DATASET, reason="data/nvda.csv missing (run `dvc pull -r azure-public`)")
 
 
 def _reset(c, **kw):
