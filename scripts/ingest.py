@@ -25,6 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--through", default=None)
     args = ap.parse_args(argv)
 
+    if not args.raw.is_file():
+        print(f"error: raw dataset not found: {args.raw} (pass --raw PATH)", file=sys.stderr)
+        return 2
     df = load_dataset(args.raw)
     if args.through:
         df = df[df["date"] <= args.through].reset_index(drop=True)

@@ -166,3 +166,19 @@ def test_bad_payload_and_empty():
     assert "bad_payload" in r.rules and r.n_valid == 0 and not r.latest_valid
     r = validate_bars([], "2025-03-06")
     assert "as_of_mismatch" in r.rules and r.n_valid == 0 and len(r.valid) == 0
+
+
+@pytest.mark.parametrize("vol", [1e300, 10**20, 2**63, -(10**20)])
+def test_huge_volume_rejected_without_overflow(vol):
+    bars = clean()
+    bars[1]["volume"] = vol
+    r = validate_bars(bars, "2025-03-06")
+    assert "bad_volume" in r.rules and r.n_valid == 2
+
+
+def test_roll_no_read_in_offline_mode():
+    from nvda.config import load_settings
+
+    s = load_settings({"DATA_MODE": "offline", "ROLL_NO": "022I-1097"})
+    assert s.roll_no == "022I-1097" and s.data_mode == "offline"
+    assert load_settings({}).roll_no is None

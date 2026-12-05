@@ -22,6 +22,9 @@ import pandas as pd
 
 from nvda.data import COLUMNS, PRICE_COLUMNS, bars_to_frame
 
+# Far above any real session volume and well inside int64 (no OverflowError).
+MAX_VOLUME = 10**13
+
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -80,6 +83,8 @@ def _check_row(bar: dict) -> tuple[dict | None, list[tuple[str, str]]]:
         errs.append(("bad_volume", f"volume={vol!r} is fractional"))
     elif vol < 0:
         errs.append(("bad_volume", f"volume={vol!r} is negative"))
+    elif vol > MAX_VOLUME:
+        errs.append(("bad_volume", f"volume={vol!r} exceeds sanity cap {MAX_VOLUME}"))
     if errs:
         return None, errs
     o, h, lo, c = (float(bar[k]) for k in PRICE_COLUMNS)
