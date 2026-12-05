@@ -1,21 +1,26 @@
-import copy
-import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from mock.mock_server import MALFORMED_EVENTS, REPAIR_EVENTS, app
+from mock.mock_server import (
+    MALFORMED_EVENTS, RACE_EVENT, REPAIR_EVENTS, SILENT_CORRECTION_EVENTS, SILENT_OFFSET, app,
+)
 
 H = {"Authorization": "Bearer test-token"}
 HEX = "a" * 64
+DATASET = str(Path(__file__).resolve().parent.parent / "data" / "nvda.csv")
+
+
+def _reset(c, **kw):
+    return c.post("/admin/reset", json={"dataset": DATASET, "events": 20, "auto_seconds": 0, **kw})
 
 
 @pytest.fixture()
 def client():
     c = TestClient(app)
-    c.post("/admin/reset", json={"scenario": "clean", "events": 20, "window_seconds": 90,
-                                 "token": "test-token", "roll_no": "22I-1097", "session_id": "demo-01",
-                                 "auto_seconds": 0})
+    _reset(c, scenario="clean", window_seconds=90, token="test-token", roll_no="22I-1097",
+           session_id="demo-01")
     return c
 
 
@@ -134,7 +139,7 @@ def test_prediction_422_403(client):
 def test_waiting_rejects_prediction(client):
     s = client.post("/admin/advance").json()
     p = _pred(s)
-    client.post("/admin/reset", json={"scenario": "clean", "events": 20})
+    _reset(client, scenario="clean")
     assert client.post("/v1/predictions", headers=H, json=p).status_code == 409
 
 
@@ -166,7 +171,7 @@ def _snapshot_at(client, k):
 
 
 def test_malformed_scenario(client):
-    client.post("/admin/reset", json={"scenario": "malformed", "events": 20})
+    _reset(client, scenario="malformed")
     seen = {}
     for k in sorted(MALFORMED_EVENTS):
         seen[MALFORMED_EVENTS[k]] = _snapshot_at(client, k)
@@ -175,10 +180,14 @@ def test_malformed_scenario(client):
     assert len(d) != len(set(d))
     assert seen["negative_volume"][-1]["volume"] < 0
     assert seen["high_lt_low"][-1]["high"] < seen["high_lt_low"][-1]["low"]
+    assert isinstance(seen["string_close"][-1]["close"], str)
+    assert seen["float_volume"][-1]["volume"] == 1.5
+    assert "volume" not in seen["missing_key"][-1]
+    assert seen["bad_date"][-1]["date"].endswith("-32")
 
 
 def test_repair_scenario(client):
-    client.post("/admin/reset", json={"scenario": "repair", "events": 20})
+    _reset(client, scenario="repair")
     k = min(REPAIR_EVENTS)
     bad = _snapshot_at(client, k)
     good = _snapshot_at(client, k + 1)
@@ -189,13 +198,13 @@ def test_repair_scenario(client):
 
 
 def test_shock_and_flaky(client):
-    client.post("/admin/reset", json={"scenario": "clean", "events": 20})
+    _reset(client, scenario="clean")
     base = _snapshot_at(client, 15)
-    client.post("/admin/reset", json={"scenario": "volume_shock", "events": 20})
+    _reset(client, scenario="volume_shock")
     shocked = _snapshot_at(client, 15)
     assert shocked[-1]["volume"] == pytest.approx(5 * base[-1]["volume"], rel=1e-6, abs=5)
     assert shocked[-7]["volume"] == base[-7]["volume"]  # event 9: before shock
-    client.post("/admin/reset", json={"scenario": "flaky", "events": 20})
+    _reset(client, scenario="flaky")
     codes = [client.get("/v1/session", headers=H).status_code for _ in range(100)]
     assert {200, 429, 503} <= set(codes)
     for _ in range(50):
@@ -203,3 +212,54 @@ def test_shock_and_flaky(client):
         if r.status_code in (429, 503):
             assert r.headers["Retry-After"] == "1"
             break
+
+
+def test_silent_correction(client):
+    _reset(client, scenario="clean")
+    j = min(SILENT_CORRECTION_EVENTS)
+    clean = _snapshot_at(client, j)
+    _reset(client, scenario="repair")
+    before = _snapshot_at(client, j - 1)
+    after = _snapshot_at(client, j)
+    later = _snapshot_at(client, j + 2)
+    target = after[-SILENT_OFFSET]
+    orig = next(r for r in before if r["date"] == target["date"])
+    assert target["close"] != orig["close"]
+    assert orig == next(r for r in clean if r["date"] == target["date"])
+    assert target["low"] <= target["close"] <= target["high"]
+    assert next(r for r in later if r["date"] == target["date"]) == target
+
+
+def test_race_scenario(client):
+    _reset(client, scenario="race")
+    _snapshot_at(client, RACE_EVENT - 1)
+    client.post("/admin/advance")
+    s = client.post("/admin/advance").json()
+    assert s["event_id"] == "evt-%04d" % RACE_EVENT
+    b1 = client.get("/v1/bars?limit=5", headers=H).json()
+    assert b1["event_id"] == "evt-%04d" % (RACE_EVENT + 1) and b1["as_of"] > s["as_of"]
+    b2 = client.get("/v1/bars?limit=5", headers=H).json()
+    assert b2["event_id"] == s["event_id"] and b2["as_of"] == s["as_of"]
+
+
+def test_predicted_requires_ok_and_error_shapes(client):
+    s = client.post("/admin/advance").json()
+    r = client.post("/v1/predictions", headers=H, json=_pred(s, reason_code="DRIFT_UNSAFE"))
+    assert r.status_code == 422
+    r = client.get("/v1/nope", headers=H)
+    assert r.status_code == 404 and set(r.json()) == {"error_code", "message"}
+    r = client.get("/v1/bars?limit=abc", headers=H)
+    assert r.status_code == 422 and set(r.json()) == {"error_code", "message"}
+
+
+def test_env_fallbacks(monkeypatch):
+    from mock.mock_server import MockState
+    for n in ("MOCK_TOKEN", "MOCK_ROLL_NO", "MOCK_SESSION_ID", "MOCK_DATASET"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("MARKET_API_TOKEN", "tok")
+    monkeypatch.setenv("ROLL_NO", "22I-0001")
+    monkeypatch.setenv("SESSION_ID", "sess-x")
+    monkeypatch.setenv("DATASET_PATH", DATASET)
+    st = MockState(events=3)
+    assert (st.token, st.roll_no, st.session_id) == ("tok", "22I-0001", "sess-x")
+    assert st.history["date"].iloc[-1] == "2018-02-07"

@@ -7,7 +7,8 @@ Environment:
   MOCK_DATASET (data/nvda.csv; falls back to ../all_stocks_5yr.csv filtered to NVDA),
   MOCK_EVENTS (30), MOCK_WINDOW_SECONDS (90), MOCK_POLL_SECONDS (5),
   MOCK_AUTO_SECONDS (0 = manual), MOCK_SCENARIO (clean; comma list of
-  clean,malformed,repair,vol_shock,volume_shock,flaky), MOCK_SEED (1097).
+  clean,malformed,repair,vol_shock,volume_shock,flaky,race), MOCK_SEED (1097).
+  Standard names are honoured as fallbacks: MARKET_API_TOKEN, ROLL_NO, SESSION_ID, DATASET_PATH.
 
 Admin (no auth): POST /admin/advance, POST /admin/reset (optional JSON overrides),
 GET /admin/state.
@@ -31,6 +32,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import JSONResponse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -39,9 +42,18 @@ MAX_EVIDENCE_BYTES = 64 * 1024
 SHOCK_FROM_EVENT = 10
 
 # Fault injection schedule (1-based event index -> fault on the as_of bar)
-MALFORMED_EVENTS = {3: "null_close", 6: "duplicate_date", 9: "negative_volume", 12: "high_lt_low"}
+MALFORMED_EVENTS = {
+    3: "null_close", 6: "duplicate_date", 9: "negative_volume", 12: "high_lt_low",
+    14: "string_close", 16: "float_volume", 18: "missing_key", 20: "bad_date",
+}
 # Repair: at event k an earlier bar (3rd from the end) is corrupted; repaired at k+1
 REPAIR_EVENTS = {5, 15, 25}
+# Silent correction: at event k+1 (6, 16, 26) the bar 5th from the end gets a different but
+# valid close (within low/high); the correction persists in every later snapshot.
+SILENT_CORRECTION_EVENTS = {k + 1 for k in REPAIR_EVENTS}
+SILENT_OFFSET = 5
+# Race: first /v1/bars call during this event returns the NEXT event's snapshot
+RACE_EVENT = 7
 
 REASON_CODES = {"OK", "INVALID_DATA", "INSUFFICIENT_DATA", "MODEL_UNAVAILABLE", "DRIFT_UNSAFE"}
 ABSTAIN_CODES = REASON_CODES - {"OK"}
@@ -83,12 +95,28 @@ class ContractError(Exception):
 # --------------------------------------------------------------------------- data
 
 
+def _env(*names: str, default: str) -> str:
+    for n in names:
+        v = os.getenv(n)
+        if v:
+            return v
+    return default
+
+
+def _resolve_dataset(path: str | None) -> Path:
+    candidates = [path, os.getenv("MOCK_DATASET"), os.getenv("DATASET_PATH"), "data/nvda.csv"]
+    for c in candidates:
+        if not c:
+            continue
+        p = Path(c)
+        for q in ([p] if p.is_absolute() else [Path.cwd() / p, REPO_ROOT / p]):
+            if q.exists():
+                return q
+    return FALLBACK_CSV
+
+
 def load_history(path: str | None = None) -> pd.DataFrame:
-    p = Path(path or os.getenv("MOCK_DATASET", "data/nvda.csv"))
-    if not p.is_absolute():
-        p = (Path.cwd() / p) if (Path.cwd() / p).exists() else REPO_ROOT / p
-    if not p.exists():
-        p = FALLBACK_CSV
+    p = _resolve_dataset(path)
     df = pd.read_csv(p)
     df.columns = [c.strip().lower() for c in df.columns]
     if "name" in df.columns:
@@ -160,9 +188,9 @@ class MockState:
     def reset(self, **ov: Any) -> None:
         with self.lock:
             env = os.getenv
-            self.token = ov.get("token", env("MOCK_TOKEN", "test-token"))
-            self.roll_no = ov.get("roll_no", env("MOCK_ROLL_NO", "22I-1097"))
-            self.session_id = ov.get("session_id", env("MOCK_SESSION_ID", "demo-01"))
+            self.token = ov.get("token", _env("MOCK_TOKEN", "MARKET_API_TOKEN", default="test-token"))
+            self.roll_no = ov.get("roll_no", _env("MOCK_ROLL_NO", "ROLL_NO", default="22I-1097"))
+            self.session_id = ov.get("session_id", _env("MOCK_SESSION_ID", "SESSION_ID", default="demo-01"))
             self.n_events = int(ov.get("events", env("MOCK_EVENTS", "30")))
             self.window = float(ov.get("window_seconds", env("MOCK_WINDOW_SECONDS", "90")))
             self.poll_seconds = int(ov.get("poll_seconds", env("MOCK_POLL_SECONDS", "5")))
@@ -182,6 +210,7 @@ class MockState:
             self.evidence: dict[tuple, dict] = {}  # (session, roll, evidence_id) -> {payload, receipt}
             self.flaky_rng = random.Random(self.seed)
             self.request_log: list[dict] = []
+            self.race_served = False
 
     # -- phase machine
     def refresh(self) -> None:
@@ -243,16 +272,36 @@ class MockState:
             else:
                 n_future = self.n_events + 1 if self.phase == "FINISHED" else self.k
                 rows = [dict(r) for r in self.hist_rows] + [dict(r) for r in self.future[:n_future]]
+                k = self.k
+                as_of, ev = self.as_of(), self.event_id() if self.phase != "FINISHED" else None
+                if ("race" in self.scenarios and self.phase == "OPEN" and k == RACE_EVENT
+                        and k < self.n_events and not self.race_served):
+                    self.race_served = True
+                    k += 1
+                    rows.append(dict(self.future[k - 1]))
+                    as_of, ev = self.future[k - 1]["date"], self.event_id(k)
+                rows = self._silent_corrections(rows, k if self.phase != "FINISHED" else 10**9)
                 if self.phase != "FINISHED":
-                    rows = self._inject(rows, self.k)
-            rows = rows[-limit:]
-            live = self.phase in ("OPEN", "CLOSED")
-            return {
-                "session_id": self.session_id,
-                "event_id": self.event_id() if live else None,
-                "as_of": self.as_of(),
-                "bars": rows,
-            }
+                    rows = self._inject(rows, k)
+                return {"session_id": self.session_id, "event_id": ev, "as_of": as_of,
+                        "bars": rows[-limit:]}
+            return {"session_id": self.session_id, "event_id": None, "as_of": None,
+                    "bars": rows[-limit:]}
+
+    def _silent_corrections(self, rows: list[dict], k: int) -> list[dict]:
+        if "repair" not in self.scenarios:
+            return rows
+        n_hist = len(self.hist_rows)
+        for j in sorted(SILENT_CORRECTION_EVENTS):
+            if j > k or j > self.n_events:
+                continue
+            idx = n_hist + j - SILENT_OFFSET  # as_of bar of event j is rows[n_hist + j - 1]
+            r = rows[idx]
+            new = round(r["low"] + 0.25 * (r["high"] - r["low"]), 2)
+            if new == r["close"]:
+                new = round(r["low"] + 0.75 * (r["high"] - r["low"]), 2)
+            r["close"] = new
+        return rows
 
     def _inject(self, rows: list[dict], k: int) -> list[dict]:
         if "malformed" in self.scenarios and k in MALFORMED_EVENTS:
@@ -268,6 +317,14 @@ class MockState:
                 last["volume"] = -abs(int(last["volume"]) or 1)
             elif fault == "high_lt_low":
                 last["high"], last["low"] = last["low"] - 1.0, last["high"] + 1.0
+            elif fault == "string_close":
+                last["close"] = str(last["close"])
+            elif fault == "float_volume":
+                last["volume"] = 1.5
+            elif fault == "missing_key":
+                del last["volume"]
+            elif fault == "bad_date":
+                last["date"] = last["date"][:8] + "32"
         if "repair" in self.scenarios and k in REPAIR_EVENTS and len(rows) >= 3:
             bad = rows[-3]
             bad["close"] = round(bad["high"] * 1.25, 2)  # close above high, wrong value
@@ -278,7 +335,24 @@ class MockState:
         return {self.event_id(i) for i in range(1, upto + 1)}
 
 
-STATE = MockState()
+class _LazyState:
+    """Proxy that builds MockState (and loads the CSV) on first use, never at import."""
+
+    _inst: MockState | None = None
+    _guard = threading.Lock()
+
+    def get(self) -> MockState:
+        if _LazyState._inst is None:
+            with _LazyState._guard:
+                if _LazyState._inst is None:
+                    _LazyState._inst = MockState()
+        return _LazyState._inst
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.get(), name)
+
+
+STATE = _LazyState()
 
 
 def _receipt() -> dict:
@@ -348,6 +422,8 @@ def validate_prediction(p: Any) -> None:
             raise _bad("PREDICTED requires model_version, model_sha256 and trained_through")
         if p["data_sha256"] is None:
             raise _bad("data_sha256 may be null only for INVALID_DATA abstentions")
+        if p["reason_code"] != "OK":
+            raise _bad("PREDICTED requires reason_code 'OK'")
     elif status == "ABSTAINED":
         if p["direction"] is not None or p["probability_up"] is not None:
             raise _bad("ABSTAINED requires null direction and probability_up")
@@ -407,6 +483,7 @@ async def _auto_loop() -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
+    STATE.get()  # load data at startup, not import
     task = asyncio.create_task(_auto_loop())
     try:
         yield
@@ -420,6 +497,17 @@ app = FastAPI(title="NVDA instructor API mock", lifespan=lifespan)
 @app.exception_handler(ContractError)
 async def _contract_error(_req: Request, exc: ContractError):
     return _err(exc.status, exc.code, exc.message)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_req: Request, exc: RequestValidationError):
+    return _err(422, "INVALID_REQUEST", str(exc.errors())[:500])
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(_req: Request, exc: StarletteHTTPException):
+    return _err(exc.status_code, "HTTP_%d" % exc.status_code, str(exc.detail),
+                getattr(exc, "headers", None))
 
 
 @app.middleware("http")
@@ -542,6 +630,8 @@ def admin_state():
             "n_events": STATE.n_events,
             "malformed_events": MALFORMED_EVENTS,
             "repair_events": sorted(REPAIR_EVENTS),
+            "silent_correction_events": sorted(SILENT_CORRECTION_EVENTS),
+            "race_event": RACE_EVENT,
             "predictions": [v for v in STATE.predictions.values()],
             "evidence": [v for v in STATE.evidence.values()],
             "request_count": len(STATE.request_log),
