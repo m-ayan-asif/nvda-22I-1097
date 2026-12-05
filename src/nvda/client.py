@@ -58,7 +58,7 @@ class MarketClient:
     def __init__(self, base_url: str, token: str, timeout: float = 10.0,
                  transport: httpx.BaseTransport | None = None):
         self.base_url = base_url.rstrip("/")
-        self._token = token
+        self._token = token or ""
         self._http = httpx.Client(timeout=timeout, transport=transport)
 
     def __repr__(self) -> str:
@@ -74,7 +74,9 @@ class MarketClient:
 
     def _request(self, method: str, path: str, *, params: dict | None = None,
                  content: bytes | Callable[[], bytes] | None = None) -> Result:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        headers = {"Accept": "application/json"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
         if content is not None:
             headers["Content-Type"] = "application/json"
         url = f"{self.base_url}/v1/{path.lstrip('/')}"

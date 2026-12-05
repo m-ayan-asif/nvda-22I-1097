@@ -45,7 +45,10 @@ class ControlError(ValueError):
 
 
 # ------------------------------------------------------------------ connection input
-def validate_connection(url: str | None, token: str | None, session_id: str | None) -> tuple[str, str, str]:
+def validate_connection(url: str | None, token: str | None = None,
+                        session_id: str | None = None) -> tuple[str, str, str]:
+    """Only the URL is required. Token and session id are optional: an empty token means
+    no Authorization header; an empty session id is discovered from GET /v1/session."""
     url = (url or "").strip().rstrip("/")
     token = (token or "").strip()
     session_id = (session_id or "").strip()
@@ -54,15 +57,16 @@ def validate_connection(url: str | None, token: str | None, session_id: str | No
         raise ControlError("market API URL must be an absolute http(s) URL, e.g. https://host")
     if url.endswith("/v1"):
         url = url[:-3]
-    if not token or len(token) > 4096 or any(c.isspace() for c in token):
-        raise ControlError("bearer token is required (no spaces)")
-    if not _SESSION_RE.match(session_id):
-        raise ControlError("session id is required (letters, digits, . _ : -)")
+    if len(token) > 4096 or any(c.isspace() for c in token):
+        raise ControlError("bearer token must not contain spaces")
+    if session_id and not _SESSION_RE.match(session_id):
+        raise ControlError("session id may contain only letters, digits, . _ : -")
     return url, token, session_id
 
 
 def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
-    """GET /v1/session with the bearer. Returns non-secret facts; raises ControlError."""
+    """GET /v1/session (with the bearer if one is given). Returns non-secret facts including
+    the session id (discovered when not supplied); raises ControlError."""
     client = MarketClient(url, token, timeout=timeout)
     try:
         res = client.get_session()
@@ -71,12 +75,17 @@ def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
     if res.http_status is None:
         raise ControlError(f"could not reach the market API ({res.error})", 502)
     if res.http_status in (401, 403):
-        raise ControlError("market API rejected the bearer token (HTTP %d)" % res.http_status, 400)
+        raise ControlError("market API requires authorisation (HTTP %d): the server has no valid "
+                           "MARKET_API_TOKEN for it" % res.http_status, 400)
     if not res.ok:
         raise ControlError(f"market API /v1/session returned {res.error}", 502)
     body = res.body or {}
     remote_sid = body.get("session_id")
-    if remote_sid is not None and str(remote_sid) != session_id:
+    if not session_id:
+        if not remote_sid or not _SESSION_RE.match(str(remote_sid)):
+            raise ControlError("market API /v1/session did not report a usable session_id", 502)
+        session_id = str(remote_sid)
+    elif remote_sid is not None and str(remote_sid) != session_id:
         raise ControlError("session id mismatch: the API reports a different active session", 400)
     return {"session_id": session_id, "phase": body.get("phase") or body.get("state"),
             "symbol": body.get("symbol")}
@@ -84,12 +93,12 @@ def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
 
 def replay_settings(base: Settings, url: str, token: str, session_id: str) -> Settings:
     return dataclasses.replace(base, data_mode="replay", market_api_url=url,
-                               market_api_token=token, session_id=session_id)
+                               market_api_token=token or base.market_api_token or None,
+                               session_id=session_id, token_optional=True)
 
 
 def offline_settings(base: Settings) -> Settings:
-    return dataclasses.replace(base, data_mode="offline", market_api_url=None,
-                               market_api_token=None, session_id=None)
+    return dataclasses.replace(base, data_mode="offline", market_api_url=None, session_id=None)
 
 
 # ------------------------------------------------------------------ persistence

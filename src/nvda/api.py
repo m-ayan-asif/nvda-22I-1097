@@ -302,10 +302,12 @@ def create_app(settings: Settings | None = None, agent: Any = None, start_agent:
             cur = state["settings"]
             if cur is not None and cur.is_replay and state["task"] is not None and not state["task"].done():
                 raise HTTPException(409, f"a replay session ({cur.session_id}) is already running; stop it first")
+            token = token or base.market_api_token or ""  # server-side token if the reviewer gives none
             try:
                 facts = await asyncio.to_thread(control.probe, url, token, sid)
             except control.ControlError as exc:
                 raise HTTPException(exc.status, str(exc))
+            sid = facts["session_id"]
             new = control.replay_settings(base, url, token, sid)
             await asyncio.to_thread(control.save_runtime, base, url, token, sid)
             await _halt()

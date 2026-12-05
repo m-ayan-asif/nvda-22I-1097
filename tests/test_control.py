@@ -109,7 +109,7 @@ def test_restart_resumes_persisted_session(env):
 @pytest.mark.parametrize("patch,code", [
     ({"market_api_url": "ftp://x"}, 400),
     ({"market_api_url": "not a url"}, 400),
-    ({"market_api_token": ""}, 400),
+    ({"market_api_token": "has space"}, 400),
     ({"session_id": "bad id; drop"}, 400),
     ({"market_api_token": "wrong-token"}, 400),
 ])
@@ -156,3 +156,51 @@ def test_events_tail_is_scrubbed(env):
                     "details": {"token": TOKEN}}) + "\n")
     ev = control.tail_events(s)
     assert ev[0]["action"] == "PREDICT" and TOKEN not in json.dumps(ev)
+
+
+def test_url_only_start_discovers_session(env, monkeypatch):
+    s, _, _ = env
+    seen = []
+
+    def anon_probe(url, token, sid, timeout=6.0):
+        seen.append((token, sid))
+        return {"session_id": sid or "live-77", "phase": "OPEN", "symbol": "NVDA"}
+
+    monkeypatch.setattr(control, "probe", anon_probe)
+    with TestClient(api.create_app(s)) as c:
+        r = c.post("/control/start", json={"market_api_url": "https://market.example"})
+        assert r.status_code == 200, r.text
+        assert seen == [("", "")]
+        live = LoopAgent.built[-1].settings
+        assert live.is_replay and live.session_id == "live-77" and not live.market_api_token
+        live.validate_replay()  # token optional on the hosted-demo path
+
+
+def test_probe_discovers_session_and_sends_no_auth_without_token(monkeypatch):
+    import httpx as _httpx
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return _httpx.Response(200, json={"session_id": "sess-9", "phase": "WAITING"})
+
+    real = control.MarketClient
+
+    def mk(url, token, timeout=6.0):
+        return real(url, token, timeout=timeout, transport=_httpx.MockTransport(handler))
+
+    monkeypatch.setattr(control, "MarketClient", mk)
+    assert control.probe("https://m.example", "", "")["session_id"] == "sess-9"
+    assert "authorization" not in calls[0].headers and calls[0].url.path == "/v1/session"
+    control.probe("https://m.example", "t1", "sess-9")
+    assert calls[1].headers["authorization"] == "Bearer t1"
+    with pytest.raises(control.ControlError):
+        control.probe("https://m.example", "", "other")
+
+
+def test_env_replay_still_requires_token():
+    from nvda.config import ConfigError
+    s = load_settings({"ROLL_NO": "22I-1097", "DATA_MODE": "replay", "MARKET_API_URL": "https://x",
+                       "SESSION_ID": "s"})
+    with pytest.raises(ConfigError):
+        s.validate_replay()

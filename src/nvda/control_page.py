@@ -44,10 +44,11 @@ pre{white-space:pre-wrap;word-break:break-all;margin:0;font-size:12px;max-height
 </main>
 <div id="modal"><form class="dlg" id="form" autocomplete="off">
  <h2>Connect the market API</h2>
- <p>Enter the instructor API details. The service checks them against <code>/v1/session</code>, then switches to replay mode and runs the full loop automatically. The token is never shown again or logged.</p>
+ <p>Enter the market API base URL. The service checks it with <code>/v1/session</code>, picks up the active session, switches to replay mode and runs the full loop on its own.</p>
  <label for="url">Market API base URL</label><input id="url" placeholder="https://market-api.example" required>
- <label for="token">Bearer token</label><input id="token" type="password" required>
- <label for="sid">Session ID</label><input id="sid" required>
+ <details style="margin-top:10px"><summary style="color:var(--mute);cursor:pointer;font-size:12.5px">Advanced (optional)</summary>
+ <label for="token">Bearer token (blank = server default / none)</label><input id="token" type="password">
+ <label for="sid">Session ID (blank = use the API's active session)</label><input id="sid"></details>
  <div id="keyrow" style="display:none"><label for="ckey">Control key</label><input id="ckey" type="password"></div>
  <div id="err"></div>
  <div class="row"><button type="button" class="sec" id="cancel">Just browse</button><button type="submit" id="go">Validate and start</button></div>
