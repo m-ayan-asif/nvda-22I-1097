@@ -14,6 +14,43 @@ Related documents: [PLAN.md](PLAN.md) (initial plan and how it changed), [DECISI
 [docs/AGENT.md](docs/AGENT.md), [docs/CI.md](docs/CI.md), [docs/DATA_VERSIONS.md](docs/DATA_VERSIONS.md),
 [challenge.md](challenge.md), [submission.json](submission.json).
 
+## Links
+
+| What | URL |
+|---|---|
+| **Live demo (pop-up to connect the market API)** | https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io |
+| Live status / prediction / metrics / API docs | https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io/agent/status · https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io/prediction/latest · https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io/metrics · https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io/docs |
+| Container image (GHCR, built by CI) | `ghcr.io/m-ayan-asif/nvda-22i-1097:latest` — https://github.com/users/m-ayan-asif/packages/container/package/nvda-22i-1097 |
+| CI runs | https://github.com/m-ayan-asif/nvda-22I-1097/actions |
+| Remote data (DVC remote on Azure Blob, anonymous read) | https://nvda22i1097dvc.blob.core.windows.net/nvda-dvc/store (`dvc pull -r azure-public`) |
+| Dataset v2 object (md5 `42b763422347afac23e5491c4f9b03a7`) | https://nvda22i1097dvc.blob.core.windows.net/nvda-dvc/store/files/md5/42/b763422347afac23e5491c4f9b03a7 |
+| Slack alerts | workspace https://mlopsayanasif.slack.com, channel `#nvda-22i-1097-alerts` |
+| Local stack (after `make up`) | API http://localhost:8000 · Grafana http://localhost:3000 · Prometheus http://localhost:9090 · MLflow http://localhost:5000 |
+
+## Hosted demo (live)
+
+**Live URL:** https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io (Azure Container Apps, HTTPS, single replica, image built by CI and pushed to GHCR).
+
+1. Open the URL. A pop-up asks for the **market API base URL, bearer token and session id**.
+2. **Validate and start.** The service calls `GET /v1/session` with the token (wrong token, wrong session or an
+   unreachable host is rejected with a clear message and the agent is left untouched). It then switches the running agent from
+   offline to replay mode. From that point it runs on its own: one prediction per event, abstention on invalid data,
+   drift and data-quality checks, gated retraining, receipts, and evidence posted to `/v1/agent-events`.
+3. The page refreshes every 3 s with agent state, the latest prediction and recent agent events, and links to
+   `/agent/status`, `/prediction/latest`, `/metrics` and `/docs`.
+
+Design and safety: the pop-up only supplies the same four connection values that `.env` supplies locally; no
+decision logic changes. The token is never returned, rendered or logged. It is kept in `runtime_config.json`
+(mode 0600, container-local) so a container restart resumes the same session; SQLite keeps one decision per
+(session, event). A running session cannot be replaced by another visitor (HTTP 409 until **Stop replay**). Setting
+`CONTROL_KEY` makes start/stop require the `X-Control-Key` header. The image ships without the CSV: at start it is
+fetched from the DVC Azure remote and checked against the DVC md5. Deploy or update with
+`scripts/deploy_azure.sh`. Limits: the endpoint is public (anyone with the URL can view status, and can start a
+session when none is running, unless `CONTROL_KEY` is set); it makes server-side requests only to the URL that is
+entered, over http(s), with a 6 s timeout, and never returns the response body. Storage is ephemeral, so a new
+revision starts with empty state. The Prometheus/Grafana/Alertmanager stack runs in `docker compose` locally,
+not in the hosted demo.
+
 ## Architecture
 
 ```
@@ -170,6 +207,11 @@ rationale and calibration are in [DECISIONS.md](DECISIONS.md) ("Drift detection"
   blend rises from 0.5 to 0.75 (`DRIFT_SHRINK_WEIGHT`), and a retrain runs in the background. The quality gate (finite, in range, not worse than the
   incumbent or baseline on the recent holdout) then decides between promote+reload+sha-verify and reject (the
   incumbent stays). Serving falls back champion -> previous -> `baseline-fallback`.
+- **Data quality is checked when drift is evaluated and before retraining.** Drift statistics use validated bars
+  only, and every `DRIFT_CHECK` event records a `data_quality` block. If more than 25 % of the last 20 snapshots
+  were malformed, the retrain is logged `RETRAIN_REQUESTED / BLOCKED_DATA_QUALITY`, stays pending, and resumes
+  automatically once quality recovers. Large moves and gaps are warnings only, because a genuine price shift is the
+  drift we must retrain on. Metric: `nvda_data_quality_invalid_ratio`; alert: `NvdaDataQualityDegraded`.
 
 ## Agent
 
