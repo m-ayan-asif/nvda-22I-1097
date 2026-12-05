@@ -157,6 +157,13 @@ services:
       DATASET_PATH: /data/nvda.csv
       MOCK_SCENARIO: ${MOCK_SCENARIO:-clean}
       MOCK_AUTO_SECONDS: ${MOCK_AUTO_SECONDS:-10}
+      MOCK_EVENTS: ${MOCK_EVENTS:-30}
+      MOCK_POLL_SECONDS: ${MOCK_POLL_SECONDS:-5}
+      MOCK_WINDOW_SECONDS: ${MOCK_WINDOW_SECONDS:-90}
+    # Start releasing events only once the agent is up (the real replay has a WAITING phase).
+    depends_on:
+      app:
+        condition: service_healthy
     ports:
       - "${MOCK_PORT:-9000}:9000"
     volumes:

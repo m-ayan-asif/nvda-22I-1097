@@ -1,0 +1,58 @@
+{
+  "champion": "nvda-20180228-d648303e",
+  "history": [
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:50:32.503Z",
+      "champion": "nvda-20180207-5d7bd7f5",
+      "mlflow": {
+        "model_name": "nvda-direction",
+        "registered_version": "1",
+        "run_id": "40e9d3a6599240a4a15d4da650c96e1d",
+        "status": "aliased"
+      },
+      "mlflow_run_id": "40e9d3a6599240a4a15d4da650c96e1d",
+      "previous": null,
+      "promoted_at": "2026-12-05T06:50:32.503Z",
+      "reason": "bootstrap",
+      "sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+      "version": "nvda-20180207-5d7bd7f5"
+    },
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:51:51.367Z",
+      "champion": "nvda-20180221-7a811c5e",
+      "mlflow": {
+        "model_name": "nvda-direction",
+        "registered_version": "2",
+        "run_id": "f190c78c4d944a6d8b4e4a36aae03b14",
+        "status": "aliased"
+      },
+      "mlflow_run_id": "f190c78c4d944a6d8b4e4a36aae03b14",
+      "previous": "nvda-20180207-5d7bd7f5",
+      "promoted_at": "2026-12-05T06:51:51.367Z",
+      "reason": "quality gate passed (drift: vol_ratio 2.603 outside [0.35, 2.0])",
+      "sha256": "7a811c5e4da4b910bc16189a3434185e062bf94e6bbd9be9856000de0223f2e0",
+      "version": "nvda-20180221-7a811c5e"
+    },
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:52:45.148Z",
+      "champion": "nvda-20180228-d648303e",
+      "mlflow": {
+        "model_name": "nvda-direction",
+        "registered_version": "3",
+        "run_id": "7aa09186430e42b89d5fe90375b185ce",
+        "status": "aliased"
+      },
+      "mlflow_run_id": "7aa09186430e42b89d5fe90375b185ce",
+      "previous": "nvda-20180221-7a811c5e",
+      "promoted_at": "2026-12-05T06:52:45.148Z",
+      "reason": "quality gate passed (drift: vol_ratio 2.665 outside [0.35, 2.0])",
+      "sha256": "d648303ed085cb23c881b714bcffee8ade4a8f97f0dfdacff9d5656c3f803080",
+      "version": "nvda-20180228-d648303e"
+    }
+  ],
+  "previous": "nvda-20180221-7a811c5e",
+  "promoted_at": "2026-12-05T06:52:45.148Z"
+}

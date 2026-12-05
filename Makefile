@@ -26,10 +26,13 @@ up: ## Build and start the full stack (mode chosen by DATA_MODE in .env)
 dev: ## Start the stack in replay mode against the local mock API (profile dev)
 	DATA_MODE=replay MARKET_API_URL=http://mock-api:9000 \
 	MARKET_API_TOKEN=$${DEV_MARKET_API_TOKEN:-dev-token} SESSION_ID=$${DEV_SESSION_ID:-mock-session} \
-	$(COMPOSE) --profile dev up --build -d
+	$(COMPOSE) -p nvda-dev --profile dev up --build -d
 
 down: ## Stop the stack (named volumes are kept)
-	$(COMPOSE) --profile dev down
+	$(COMPOSE) down
+
+dev-down: ## Stop the dev (mock replay) stack; its volumes are separate from the real ones
+	$(COMPOSE) -p nvda-dev --profile dev down
 
 logs: ## Follow app logs
 	$(COMPOSE) logs -f app
