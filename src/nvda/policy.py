@@ -57,3 +57,18 @@ BASE_BLEND_WEIGHT = 0.5
 # 0.75: after a detected shift the stale model is least trustworthy and the rolling-60
 # baseline adapts fastest, but the model still contributes its variance reduction.
 DRIFT_SHRINK_WEIGHT = 0.75
+
+# ---- Shape (skewness) drift + data-quality-aware retraining (late requirement) ----
+# Robust Bowley (quartile) skewness of log returns, recent vs reference window.
+# Classical moment skewness was unusable: NVDA earnings-day jumps make clean-data
+# false alarms 26-51%. Bowley |diff| > 0.6 gives 2.5% clean false-alarm days
+# (calibration in DECISIONS.md "Shape drift and data-quality-aware retraining").
+SKEW_SHIFT_MAX = 0.6
+# Data quality: retraining is BLOCKED (and resumed automatically later) when too many
+# recent snapshots were malformed. Large moves / gaps are only warnings (drift must retrain).
+DQ_RECENT_EVENTS = 20         # events over which the invalid-snapshot ratio is measured
+DQ_MAX_INVALID_RATIO = 0.25   # > 25% of recent events had validation failures -> no retrain
+DQ_RECENT_ROWS = 60           # training rows inspected for suspicious prints
+DQ_MAX_ABS_LOG_RETURN = 0.4   # warning only: |log return| > 0.4 (~ +49%/-33% in one session)
+DQ_MAX_GAP_DAYS = 7           # calendar-day gap between consecutive valid bars (holidays <= 4)
+DQ_MAX_GAPS = 1               # warning only

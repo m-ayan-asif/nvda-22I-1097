@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from nvda import metrics as metrics_mod
@@ -713,6 +714,7 @@ class Agent:
                             bars: list, data_sha: str | None, *, merge: bool, settle: bool) -> dict:
         vr = validate_bars(bars, as_of)
         n_fail = self._count_failures(vr)
+        self._note_quality(sid, eid, bad=(n_fail > 0 or not vr.latest_valid))
         self._record("VALIDATE", "PASSED" if n_fail == 0 and vr.latest_valid else "FAILED", event_id=eid,
                      details={"n_received": vr.n_received, "n_valid": vr.n_valid, "n_failures": n_fail,
                               "latest_valid": vr.latest_valid, "as_of": as_of,
@@ -752,7 +754,8 @@ class Agent:
                 "statistic": {k: v.get("value") for k, v in drift.statistics.items()},
                 "threshold": drift.thresholds, "window": drift.window, "detected": drift.detected,
                 "actionable": drift.actionable, "reasons": drift.reasons, "statistics": drift.statistics,
-                "shrink_active": ds["shrink_active"], "live_metrics": live})
+                "shrink_active": ds["shrink_active"], "live_metrics": live,
+                "data_quality": self._quality_report(hist, sid)})
             try:
                 self.metrics.DRIFT_DETECTED.set(1 if drift.detected else 0)
                 for k, v in drift.statistics.items():
@@ -940,6 +943,27 @@ class Agent:
             self._record("ERROR", "FINAL_FETCH_FAILED", details={"error": res.error})
 
     # ------------------------------------------------------------------ retraining
+    # ---- data quality -------------------------------------------------------
+    def _current_sid(self) -> str:
+        return str(self.store.get("dq_session") or "")
+
+    def _note_quality(self, sid: str, eid: str, *, bad: bool) -> None:
+        """Rolling record of whether recent event snapshots failed validation."""
+        try:
+            key = f"dq_recent:{sid}"
+            seen = [x for x in (self.store.get(key) or []) if x.get("event_id") != eid]
+            seen.append({"event_id": eid, "bad": bool(bad)})
+            seen = seen[-policy.DQ_RECENT_EVENTS:]
+            self.store.set(key, seen)
+            self.store.set("dq_session", sid)
+            ratio = sum(1 for x in seen if x["bad"]) / len(seen)
+            self.metrics.DATA_QUALITY_INVALID_RATIO.set(ratio)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _quality_report(self, hist: pd.DataFrame, sid: str | None) -> dict:
+        return training_quality(hist, self.store.get(f"dq_recent:{sid}") if sid is not None else None)
+
     def _schedule_retrain(self, reason: str, trigger: str | None, event_id: str | None,
                           resumed: bool = False) -> None:
         hist = self._history_copy()
@@ -960,6 +984,19 @@ class Agent:
             self.store.set("retrain_pending", {"reason": reason, "trigger": trigger, "since": utc_now_iso()})
             self._record("RETRAIN_REQUESTED", "BLOCKED", event_id=event_id,
                          details={**counts, "note": "insufficient safe labeled data; will resume automatically"})
+            if not was_pending:
+                try:
+                    self.metrics.record_retrain("blocked")
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        dq = self._quality_report(hist, self._current_sid())
+        counts["training_data_quality"] = dq
+        if not dq["ok"]:
+            self.store.set("retrain_pending", {"reason": reason, "trigger": trigger, "since": utc_now_iso()})
+            self._record("RETRAIN_REQUESTED", "BLOCKED_DATA_QUALITY", event_id=event_id,
+                         details={**counts, "note": "training data failed quality checks; "
+                                  "retrain deferred and resumed automatically once quality recovers"})
             if not was_pending:
                 try:
                     self.metrics.record_retrain("blocked")
@@ -1147,3 +1184,42 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def training_quality(hist: pd.DataFrame, recent_events: list | None) -> dict:
+    """Data-quality checks on the data a retrain would learn from (pure, testable).
+
+    Blocking rule: share of recent event snapshots that failed validation
+    (> DQ_MAX_INVALID_RATIO -> ok False -> retrain BLOCKED_DATA_QUALITY, resumed later).
+    Large moves and missing-session gaps are reported as warnings, never blockers.
+    """
+    reasons: list[str] = []
+    recent = list(recent_events or [])
+    n_ev = len(recent)
+    ratio = (sum(1 for x in recent if x.get("bad")) / n_ev) if n_ev else 0.0
+    if n_ev and ratio > policy.DQ_MAX_INVALID_RATIO:
+        reasons.append(f"recent invalid ratio {ratio:.2f} > {policy.DQ_MAX_INVALID_RATIO}")
+    tail = hist.tail(policy.DQ_RECENT_ROWS)
+    n_extreme, n_gaps = 0, 0
+    if len(tail) >= 2:
+        c = tail["close"].astype(float).to_numpy()
+        lr = np.diff(np.log(c))
+        n_extreme = int(np.sum(np.abs(lr) > policy.DQ_MAX_ABS_LOG_RETURN))
+        d = pd.to_datetime(tail["date"].astype(str)).to_numpy()
+        gaps = np.diff(d).astype("timedelta64[D]").astype(int)
+        n_gaps = int(np.sum(gaps > policy.DQ_MAX_GAP_DAYS))
+    # Large moves and gaps are WARNINGS only: an injected price/volatility shift is exactly
+    # the drift we must retrain on, so it must never block retraining. Only malformed
+    # (invalid) snapshots - unambiguous data-quality failures - block a retrain.
+    warnings: list[str] = []
+    if n_extreme > 0:
+        warnings.append(f"{n_extreme} large move(s) with |log return| > {policy.DQ_MAX_ABS_LOG_RETURN}")
+    if n_gaps > policy.DQ_MAX_GAPS:
+        warnings.append(f"{n_gaps} gaps > {policy.DQ_MAX_GAP_DAYS} days in last {policy.DQ_RECENT_ROWS} rows")
+    return {"ok": not reasons, "reasons": reasons, "warnings": warnings, "recent_events": n_ev,
+            "recent_invalid_ratio": round(ratio, 4), "extreme_returns": n_extreme, "gaps": n_gaps,
+            "rows_inspected": int(len(tail)),
+            "thresholds": {"max_invalid_ratio": policy.DQ_MAX_INVALID_RATIO,
+                           "max_abs_log_return": policy.DQ_MAX_ABS_LOG_RETURN,
+                           "max_gap_days": policy.DQ_MAX_GAP_DAYS, "max_gaps": policy.DQ_MAX_GAPS,
+                           "rows": policy.DQ_RECENT_ROWS}}

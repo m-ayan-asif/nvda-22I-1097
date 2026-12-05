@@ -11,6 +11,16 @@ groups:
           summary: "NVDA bars failed validation"
           description: "{{ $value | printf \"%.0f\" }} validation failure(s) in the last 10 minutes on {{ $labels.instance }}. Invalid bars were excluded; check agent_events.jsonl and raw snapshots."
 
+      - alert: NvdaDataQualityDegraded
+        expr: nvda_data_quality_invalid_ratio > 0.25
+        for: 1m
+        labels:
+          severity: warning
+          area: data-quality
+        annotations:
+          summary: "NVDA data quality degraded - retraining is gated"
+          description: "{{ $value | printf \"%.2f\" }} of recent snapshots failed validation (> 0.25). Drift-triggered retrains are BLOCKED_DATA_QUALITY and resume automatically once quality recovers."
+
       - alert: NvdaDriftDetected
         expr: max(nvda_drift_detected) == 1
         for: 0m

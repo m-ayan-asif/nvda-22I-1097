@@ -93,7 +93,7 @@ def data_drift_stats(recent: pd.DataFrame, ref: pd.DataFrame) -> tuple[dict, lis
     r_ref = _log_returns(ref)
     r_rec = _log_returns(pd.concat([ref.tail(1), recent]) if len(ref) else recent)
     if len(recent) < policy.DRIFT_MIN_RECENT or len(ref) < MIN_REFERENCE or len(r_rec) < 2:
-        for name in ("vol_ratio", "volume_shift", "ks_returns"):
+        for name in ("vol_ratio", "volume_shift", "ks_returns", "skew_shift"):
             stats[name] = {"value": None, "triggered": False, "insufficient": True}
         return stats, reasons
 
@@ -125,7 +125,25 @@ def data_drift_stats(recent: pd.DataFrame, ref: pd.DataFrame) -> tuple[dict, lis
                            "insufficient": False}
     if trig:
         reasons.append(f"KS p-value {p:.4g} < {policy.KS_PVALUE}")
+
+    sk_rec, sk_ref = bowley_skew(r_rec), bowley_skew(r_ref)
+    sk = _f(abs(sk_rec - sk_ref)) if sk_rec is not None and sk_ref is not None else None
+    trig = sk is not None and sk > policy.SKEW_SHIFT_MAX
+    stats["skew_shift"] = {"value": sk, "skew_recent": sk_rec, "skew_reference": sk_ref,
+                           "method": "bowley_quartile", "triggered": bool(trig), "insufficient": False}
+    if trig:
+        reasons.append(f"skewness shift {sk:.3f} > {policy.SKEW_SHIFT_MAX}")
     return stats, reasons
+
+
+def bowley_skew(x) -> float | None:
+    """Robust (quartile) skewness in [-1, 1]; insensitive to a few extreme jumps."""
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    if len(x) < 4:
+        return None
+    q1, q2, q3 = np.percentile(x, [25, 50, 75])
+    return 0.0 if q3 == q1 else float((q3 + q1 - 2 * q2) / (q3 - q1))
 
 
 def baseline_prob_at(history: pd.DataFrame, as_of: str) -> float | None:

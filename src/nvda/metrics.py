@@ -41,8 +41,9 @@ SUBMISSION_FAILURES = Counter(
 # ---- Extras -------------------------------------------------------------------
 FALLBACK_ACTIVE = Gauge("nvda_fallback_active", "1 if serving model is not the champion (previous/baseline)")
 MODEL_INFO = Gauge("nvda_model_info", "Serving model identity (value always 1)", ["version", "sha", "kind"])
+DATA_QUALITY_INVALID_RATIO = Gauge("nvda_data_quality_invalid_ratio", "Share of recent events whose snapshot failed validation")
 DRIFT_STATISTIC = Gauge("nvda_drift_statistic", "Latest drift statistic values", ["name"])
-for _n in ("vol_ratio", "volume_shift", "ks_returns"):
+for _n in ("vol_ratio", "volume_shift", "ks_returns", "skew_shift"):
     DRIFT_STATISTIC.labels(name=_n).set(0.0)
 ROLLING_BRIER = Gauge("nvda_rolling_brier", "Rolling Brier score on matured labels", ["model"])
 EVIDENCE_OUTBOX_PENDING = Gauge("nvda_evidence_outbox_pending", "Central evidence records awaiting delivery")

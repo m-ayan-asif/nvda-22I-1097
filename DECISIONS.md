@@ -176,3 +176,23 @@ Measured on the walk-forward data (n=988 out-of-sample predictions):
 blend with the baseline is permanent (`BASE_BLEND_WEIGHT`=0.5), strengthened to 0.75 while a drift alert is active;
 retraining/gating remain the mandatory, auditable reaction to detected drift. Model artifacts were not retrained for
 this change (the blend is applied at serving time).
+
+## Drift from changed market metrics, and data-quality-aware retraining (late requirement)
+Requirement: whenever the instructor changes market behaviour (price/returns, volatility, volume, distribution shape) the
+system must start retraining, while paying attention to data quality.
+
+- **Detection is general, not metric-specific.** Any one of: volatility ratio, log-volume level shift, KS test on the whole
+  return distribution, **robust shape (skewness) shift**, or rolling Brier vs baseline → `detected` → edge-triggered
+  `actionable` → `RETRAIN_REQUESTED` (existing path).
+- **Shape statistic.** Classical moment skewness was rejected after calibration: NVDA earnings-day jumps made clean-data
+  false alarms 26–51 % of days. Bowley (quartile) skewness, recent 20 vs reference 250 returns, `|Δ| > 0.6`
+  (`policy.SKEW_SHIFT_MAX`) gives 2.5 % clean false-alarm days. Honest limit: with 20 recent bars, power against mild
+  injected skew is low (~14 %); strong shape changes are also caught by KS.
+- **Data quality during drift.** Drift statistics use validated history only; every `DRIFT_CHECK` now carries a
+  `data_quality` block (recent invalid-snapshot ratio, large moves, gaps). Malformed data is never counted as drift.
+- **Data-quality gate before retraining.** If more than 25 % of the last 20 event snapshots failed validation
+  (`DQ_MAX_INVALID_RATIO`), the retrain is recorded as `RETRAIN_REQUESTED / BLOCKED_DATA_QUALITY` with the measured
+  values, kept pending, and resumed automatically when quality recovers — training on a corrupted stream would bake the
+  corruption into the champion. **Large moves and gaps are warnings only**: an injected price/volatility shift is exactly
+  the drift we must retrain on, so it must never block retraining. The gauge `nvda_data_quality_invalid_ratio` and the
+  alert `NvdaDataQualityDegraded` expose this.
