@@ -73,12 +73,14 @@ class MarketClient:
         return text
 
     def _request(self, method: str, path: str, *, params: dict | None = None,
-                 content: bytes | None = None) -> Result:
+                 content: bytes | Callable[[], bytes] | None = None) -> Result:
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         if content is not None:
             headers["Content-Type"] = "application/json"
         url = f"{self.base_url}/v1/{path.lstrip('/')}"
         try:
+            if callable(content):
+                content = content()
             resp = self._http.request(method, url, params=params, content=content, headers=headers)
         except httpx.HTTPError as exc:
             return Result(None, None, self._redact(f"transport error: {type(exc).__name__}: {exc}"), None)
@@ -105,10 +107,10 @@ class MarketClient:
         return self._request("GET", "bars", params={"limit": int(limit)})
 
     def post_prediction(self, payload: dict) -> Result:
-        return self._request("POST", "predictions", content=serialize(payload))
+        return self._request("POST", "predictions", content=lambda: serialize(payload))
 
     def post_agent_event(self, payload: dict) -> Result:
-        return self._request("POST", "agent-events", content=serialize(payload))
+        return self._request("POST", "agent-events", content=lambda: serialize(payload))
 
 
 def send_with_retry(
@@ -124,7 +126,7 @@ def send_with_retry(
     """Call ``fn`` until success or a non-retryable result.
 
     Retries transport errors / 429 / 5xx with exponential backoff (Retry-After
-    honoured, capped at 5 s). Never retries 401/403/409/413/422. Stops when the
+    honoured uncapped; own backoff capped at 5 s). Never retries 401/403/409/413/422. Stops when the
     next attempt could not start at least 2 s before ``deadline_utc``. Without a
     deadline, ``max_attempts`` defaults to 5. ``on_attempt(attempt_no, result)``
     is called after every attempt (1-based) for logging.
@@ -146,8 +148,8 @@ def send_with_retry(
         if max_attempts is not None and attempt >= max_attempts:
             return result
         wait = min(MAX_BACKOFF_S, base_backoff * (2 ** (attempt - 1)))
-        if result.retry_after is not None:
-            wait = min(MAX_BACKOFF_S, max(wait, result.retry_after))
+        if result.retry_after is not None:  # server-requested wait: no cap, deadline decides
+            wait = max(wait, result.retry_after)
         if stop_at is not None:
             remaining = (stop_at - now()).total_seconds()
             if wait >= remaining:  # no time for another attempt before the margin

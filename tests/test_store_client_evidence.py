@@ -261,3 +261,67 @@ async def test_outbox_delivers_to_mock(tc, tmp_path):
     ob2 = EvidenceOutbox(mk_client(tc), store, receipts, lambda: datetime.now(UTC) - timedelta(seconds=1))
     assert ob2.flush_once() == 0 and store.count_pending_evidence() == 1
     no_token_in(tmp_path)
+
+
+async def test_two_sessions_same_event_and_action(tc, tmp_path):
+    store = StateStore(tmp_path / "state.db")
+    receipts = JsonlLog(tmp_path / "agent_receipts.jsonl")
+    ids = {}
+    for sid in ("demo-01", "demo-02"):
+        reset(tc, session_id=sid)
+        tc.post("/admin/advance")
+        st = load_settings({"DATA_MODE": "replay", "ROLL_NO": "22I-1097", "SESSION_ID": sid,
+                            "MARKET_API_URL": "http://mock", "MARKET_API_TOKEN": TOKEN,
+                            "EVIDENCE_PATH": str(tmp_path)})
+        ids[sid] = AgentTrace(st, store).record("DRIFT_CHECK", "NOT_DETECTED", "evt-0001", None, {"s": 0.1})
+        assert ids[sid] == "evt-0001-DRIFT_CHECK-01"
+        ob = EvidenceOutbox(mk_client(tc), store, receipts, lambda: None, interval=0.01)
+        ob.stop()
+        await ob.run()
+    rows = store.list_evidence()
+    assert len(rows) == 2 and {r["session_id"] for r in rows} == {"demo-01", "demo-02"}
+    assert all(r["status"] == "DELIVERED" for r in rows)
+    assert store.get_evidence("demo-02", ids["demo-02"])["payload"]["session_id"] == "demo-02"
+
+
+def test_nan_payload_returns_error_result(tc):
+    r = mk_client(tc).post_prediction({"p": float("nan")})
+    assert r.http_status is None and "ValueError" in r.error
+
+
+def test_retry_after_uncapped_and_deadline_decides():
+    import httpx
+
+    c = MarketClient("http://x", TOKEN, transport=httpx.MockTransport(
+        lambda req: httpx.Response(503, headers={"Retry-After": "8"}, json={"error_code": "U", "message": ""})))
+    sleeps = []
+    send_with_retry(c.get_session, None, None, max_attempts=2, sleep=sleeps.append)
+    assert sleeps == [8.0]
+    sleeps.clear()
+    r = send_with_retry(c.get_session, datetime.now(UTC) + timedelta(seconds=6), None, sleep=sleeps.append)
+    assert r.http_status == 503 and sleeps == []
+
+
+def test_outbox_retry_after_and_auth_pending(tmp_path):
+    import httpx
+
+    status = {"code": 429}
+    c = MarketClient("http://x", TOKEN, transport=httpx.MockTransport(
+        lambda req: httpx.Response(status["code"], headers={"Retry-After": "60"},
+                                   json={"error_code": "E", "message": ""})))
+    store = StateStore(tmp_path / "state.db")
+    tr = AgentTrace(settings(tmp_path), store)
+    tr.record("DRIFT_CHECK", "OK", "evt-0001", None, {})
+    receipts = JsonlLog(tmp_path / "agent_receipts.jsonl")
+    ob = EvidenceOutbox(c, store, receipts, lambda: None)
+    ob.flush_once()
+    ob.flush_once()  # skipped: Retry-After not elapsed
+    assert len(receipts.read()) == 1 and store.count_pending_evidence() == 1
+    status["code"] = 401
+    ob2 = EvidenceOutbox(c, store, receipts, lambda: None)
+    ob2.flush_once()
+    assert store.pending_evidence()[0]["status"] == "PENDING"
+    status["code"] = 422
+    EvidenceOutbox(c, store, receipts, lambda: None).flush_once()
+    assert store.count_pending_evidence() == 0
+    no_token_in(tmp_path)

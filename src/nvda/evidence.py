@@ -8,6 +8,7 @@ import math
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -180,7 +181,7 @@ class AgentTrace:
 
     def _evidence_id(self, session_id: str | None, event_id: str | None, action: str) -> str:
         scope = event_id or "session"
-        seq = self.store.incr(f"evseq:{session_id}:{scope}:{action}")
+        seq = self.store.incr(f"evseq:{session_id or ''}:{scope}:{action}")
         suffix = f"-{action}-{seq:02d}"
         return scope[: EVIDENCE_ID_MAX - len(suffix)] + suffix
 
@@ -231,6 +232,8 @@ class EvidenceOutbox:
         self.interval = interval
         self.batch = batch
         self._stopping = False
+        self._auth_blocked: set[tuple[str, str]] = set()
+        self._next_attempt: dict[tuple[str, str], float] = {}  # (session, evidence_id) -> monotonic
 
     def _past_deadline(self) -> bool:
         dl = self.deadline_provider()
@@ -241,8 +244,13 @@ class EvidenceOutbox:
         if self._past_deadline():
             return 0
         delivered = 0
-        for item in self.store.pending_evidence(limit=self.batch):
+        now = time.monotonic()
+        due = [i for i in self.store.pending_evidence()
+               if self._next_attempt.get((i["session_id"] or "", i["evidence_id"]), 0.0) <= now]
+        for item in due[: self.batch]:
             payload = item["payload"]
+            key = (item["session_id"] or "", item["evidence_id"])
+            sid = item["session_id"] or ""
             res = self.client.post_agent_event(payload)
             self.receipts_log.append({
                 "timestamp_utc": utc_now_iso(), "evidence_id": item["evidence_id"], "payload": payload,
@@ -250,14 +258,22 @@ class EvidenceOutbox:
                 "error": res.error,
             })
             if res.ok:
-                self.store.mark_evidence(item["evidence_id"], res.body, None)
+                self.store.mark_evidence(item["evidence_id"], res.body, None, session_id=sid)
+                self._next_attempt.pop(key, None)
+                self._auth_blocked.discard(key)
                 delivered += 1
-            elif res.retryable:
-                self.store.mark_evidence(item["evidence_id"], None, res.error, final=False)
+            elif res.retryable or res.http_status in (401, 403):
+                # transient, or auth/config error: stays PENDING (retried later / after restart)
+                self.store.mark_evidence(item["evidence_id"], None, res.error, final=False, session_id=sid)
+                delay = res.retry_after if res.retry_after is not None else self.interval
+                if res.http_status in (401, 403):
+                    delay = max(delay, 30.0)
+                    self._auth_blocked.add(key)
+                self._next_attempt[key] = time.monotonic() + delay
                 if res.http_status in (429, 503) or res.http_status is None:
                     break  # back off; try the rest on the next tick
-            else:
-                self.store.mark_evidence(item["evidence_id"], None, res.error, final=True)
+            else:  # 409 / 413 / 422 / other contract errors: final
+                self.store.mark_evidence(item["evidence_id"], None, res.error, final=True, session_id=sid)
         self._update_metric()
         return delivered
 
@@ -283,6 +299,6 @@ class EvidenceOutbox:
                 log.warning("evidence flush failed: %s", type(exc).__name__)
             if self._past_deadline():
                 return
-            if self._stopping and self.store.count_pending_evidence() == 0:
+            if self._stopping and self.store.count_pending_evidence() <= len(self._auth_blocked):
                 return
             await asyncio.sleep(self.interval)

@@ -42,14 +42,15 @@ CREATE TABLE IF NOT EXISTS settled (
     UNIQUE(session_id, event_id)
 );
 CREATE TABLE IF NOT EXISTS outbox (
-    evidence_id TEXT UNIQUE NOT NULL,
-    session_id TEXT,
+    evidence_id TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
     payload_json TEXT NOT NULL,
     receipt_json TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     status TEXT NOT NULL DEFAULT 'PENDING',
-    created_at TEXT
+    created_at TEXT,
+    UNIQUE(session_id, evidence_id)
 );
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
@@ -197,10 +198,12 @@ class StateStore:
 
     # ------------------------------------------------------------ evidence outbox
     def enqueue_evidence(self, evidence_id: str, session_id: str | None, payload: dict) -> dict:
-        """Idempotent by evidence_id; an existing row keeps its ORIGINAL payload
-        (returned)."""
+        """Idempotent by (session_id, evidence_id); an existing row keeps its
+        ORIGINAL payload (returned)."""
+        session_id = session_id or ""
         with self._tx() as c:
-            row = c.execute("SELECT payload_json FROM outbox WHERE evidence_id=?", (evidence_id,)).fetchone()
+            row = c.execute("SELECT payload_json FROM outbox WHERE session_id=? AND evidence_id=?",
+                            (session_id, evidence_id)).fetchone()
             if row is not None:
                 return json.loads(row["payload_json"])
             c.execute(
@@ -208,25 +211,36 @@ class StateStore:
                 (evidence_id, session_id, _dumps(payload), utc_now_iso()))
             return json.loads(_dumps(payload))
 
-    def pending_evidence(self, limit: int | None = None) -> list[dict]:
-        sql = "SELECT * FROM outbox WHERE status='PENDING' ORDER BY rowid"
+    def pending_evidence(self, limit: int | None = None, session_id: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM outbox WHERE status='PENDING'", ()
+        if session_id is not None:
+            sql, args = sql + " AND session_id=?", (session_id,)
+        sql += " ORDER BY rowid"
         if limit:
             sql += f" LIMIT {int(limit)}"
-        return [self._outbox(r) for r in self._query(sql)]
+        return [self._outbox(r) for r in self._query(sql, args)]
 
-    def list_evidence(self) -> list[dict]:
-        return [self._outbox(r) for r in self._query("SELECT * FROM outbox ORDER BY rowid")]
+    def list_evidence(self, session_id: str | None = None) -> list[dict]:
+        if session_id is None:
+            return [self._outbox(r) for r in self._query("SELECT * FROM outbox ORDER BY rowid")]
+        return [self._outbox(r) for r in self._query(
+            "SELECT * FROM outbox WHERE session_id=? ORDER BY rowid", (session_id,))]
+
+    def get_evidence(self, session_id: str | None, evidence_id: str) -> dict | None:
+        rows = self._query("SELECT * FROM outbox WHERE session_id=? AND evidence_id=?",
+                           (session_id or "", evidence_id))
+        return self._outbox(rows[0]) if rows else None
 
     @staticmethod
     def _outbox(r: sqlite3.Row) -> dict:
         return {
-            "evidence_id": r["evidence_id"], "session_id": r["session_id"],
+            "evidence_id": r["evidence_id"], "session_id": r["session_id"] or None,
             "payload": _loads(r["payload_json"]), "receipt": _loads(r["receipt_json"]),
             "attempts": r["attempts"], "last_error": r["last_error"], "status": r["status"],
         }
 
     def mark_evidence(self, evidence_id: str, receipt: dict | None, error: str | None,
-                      final: bool = False) -> None:
+                      final: bool = False, session_id: str | None = None) -> None:
         """receipt -> DELIVERED. error with final=True -> FAILED (no more retries);
         error with final=False -> stays PENDING (transient)."""
         if receipt is not None:
@@ -235,11 +249,13 @@ class StateStore:
             status = "FAILED"
         else:
             status = "PENDING"
+        sql = ("UPDATE outbox SET receipt_json=COALESCE(?, receipt_json), last_error=?, status=?,"
+               " attempts=attempts+1 WHERE evidence_id=?")
+        args: tuple = (None if receipt is None else _dumps(receipt), error, status, evidence_id)
+        if session_id is not None:  # always pass it; None only for legacy single-session callers
+            sql, args = sql + " AND session_id=?", args + (session_id,)
         with self._tx() as c:
-            c.execute(
-                "UPDATE outbox SET receipt_json=COALESCE(?, receipt_json), last_error=?, status=?,"
-                " attempts=attempts+1 WHERE evidence_id=?",
-                (None if receipt is None else _dumps(receipt), error, status, evidence_id))
+            c.execute(sql, args)
 
     def count_pending_evidence(self) -> int:
         return int(self._query("SELECT COUNT(*) AS n FROM outbox WHERE status='PENDING'")[0]["n"])
