@@ -39,3 +39,10 @@ RETRAIN_MIN_NEW_LABELS = 5    # new valid labels since incumbent trained_through
 GATE_HOLDOUT = 60             # most recent labeled rows held out for the gate
 GATE_MAX_DELTA_VS_INCUMBENT = 0.005   # cand Brier <= incumbent Brier + delta
 GATE_MAX_DELTA_VS_BASELINE = 0.01     # cand Brier <= baseline Brier + delta
+
+# ---- Behaviour while drift is active ------------------------------------------
+# While a drift/bias alert is active (until a model trained on post-shift data is
+# promoted), shrink the served probability toward the baseline:
+#   p = (1 - DRIFT_SHRINK_WEIGHT) * p_model + DRIFT_SHRINK_WEIGHT * p_baseline
+# Set to 0.0 to disable. Rationale in DECISIONS.md ("Reaction to drift").
+DRIFT_SHRINK_WEIGHT = 0.5
