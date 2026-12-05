@@ -1,0 +1,15 @@
+{
+  "roll_no": "22I-1097",
+  "repo_url": "https://github.com/m-ayan-asif/nvda-22I-1097",
+  "challenge_path": "challenge.md",
+  "plan_path": "PLAN.md",
+  "decisions_path": "DECISIONS.md",
+  "compose_path": "compose.yaml",
+  "test_command": "make test",
+  "train_command": "make train",
+  "evidence_path": "evidence/",
+  "prompt_log_path": "prompts.jsonl",
+  "model_manifest_path": "evidence/model_manifest.json",
+  "ci_workflow_path": ".github/workflows/ci.yml",
+  "image": "ghcr.io/m-ayan-asif/nvda-22i-1097"
+}

@@ -9,7 +9,7 @@ RUN := $(shell command -v uv >/dev/null 2>&1 && echo "uv run" || echo "")
 PYTHON := $(RUN) python
 COMPOSE ?= docker compose
 
-.PHONY: help test train up dev down logs ps config data docker-test docker-train
+.PHONY: help test train up dev down logs ps config data docker-test docker-train export-evidence
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -48,3 +48,6 @@ docker-test: ## Run `make test` inside the running app container
 
 docker-train: ## Run `make train` inside the running app container
 	$(COMPOSE) exec app make train
+
+export-evidence: ## Copy runtime evidence + model metadata from the app container into evidence/runtime_export/<UTC>/
+	./scripts/export_evidence.sh
