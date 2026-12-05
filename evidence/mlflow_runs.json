@@ -1,0 +1,155 @@
+{
+  "tracking_uri": "file:./runtime/mlruns (local file store; git-ignored)",
+  "exported_by": "export of MlflowClient.search_runs",
+  "experiments": {
+    "nvda-training": [
+      {
+        "run_id": "31dcaf50fd9943d598d7741c08d0616c",
+        "run_name": "nvda-20161230-db9ba57a-initial-v1",
+        "status": "FINISHED",
+        "start_time_ms": 1796451318753,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24708707476998568,
+          "train_log_loss": 0.6872973340244369,
+          "train_accuracy": 0.544,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.544,
+          "train_baseline_p_up": 0.55,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.2454698634777793,
+          "holdout_log_loss": 0.6844102101912808,
+          "holdout_accuracy": 0.55,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_baseline_brier": 0.2569444444444445,
+          "holdout_brier_skill_vs_baseline": 0.04465782862702117
+        },
+        "tags": {
+          "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
+          "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
+          "trained_through": "2016-12-30",
+          "reason": "initial-v1",
+          "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed",
+          "model_version": "nvda-20161230-db9ba57a"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      },
+      {
+        "run_id": "e2bd8163008b49b295fe71faea8186c5",
+        "run_name": "nvda-20180207-5d7bd7f5-data-v2",
+        "status": "FINISHED",
+        "start_time_ms": 1796451324182,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24523202844896505,
+          "train_log_loss": 0.6835352331420905,
+          "train_accuracy": 0.56,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.56,
+          "train_baseline_p_up": 0.5666666666666667,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.24319214406383902,
+          "holdout_log_loss": 0.6794056347035288,
+          "holdout_accuracy": 0.5666666666666667,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_baseline_brier": 0.2497546296296297,
+          "holdout_brier_skill_vs_baseline": 0.026275731406950942
+        },
+        "tags": {
+          "data_version": "dvc-md5:42b763422347afac23e5491c4f9b03a7",
+          "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+          "trained_through": "2018-02-07",
+          "reason": "data-v2",
+          "model_sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+          "model_version": "nvda-20180207-5d7bd7f5"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      }
+    ],
+    "nvda-model-selection": [
+      {
+        "run_id": "a624d1dd0db9417db50f33180a712541",
+        "run_name": "walk-forward-selection",
+        "status": "FINISHED",
+        "start_time_ms": 1796451309186,
+        "params": {
+          "block": "60",
+          "min_train": "250",
+          "train_window": "750",
+          "n_features": "15",
+          "chosen": "logreg_C0.001"
+        },
+        "metrics": {
+          "baseline.brier": 0.25121513720197935,
+          "baseline.log_loss": 0.6957485466615007,
+          "baseline.accuracy": 0.507085020242915,
+          "baseline.balanced_accuracy": 0.48304186539480654,
+          "baseline.brier_skill_vs_baseline": 0.0,
+          "logreg_C0.001.brier": 0.24782946747638332,
+          "logreg_C0.001.log_loss": 0.6888284324882129,
+          "logreg_C0.001.accuracy": 0.5445344129554656,
+          "logreg_C0.001.balanced_accuracy": 0.5011095654478007,
+          "logreg_C0.001.brier_skill_vs_baseline": 0.013477172447908359,
+          "logreg_C0.01.brier": 0.24967822085071728,
+          "logreg_C0.01.log_loss": 0.6932377819635117,
+          "logreg_C0.01.accuracy": 0.52834008097166,
+          "logreg_C0.01.balanced_accuracy": 0.4992382087970323,
+          "logreg_C0.01.brier_skill_vs_baseline": 0.006117928912963477,
+          "logreg_C0.05.brier": 0.2526135177446132,
+          "logreg_C0.05.log_loss": 0.7000067784045695,
+          "logreg_C0.05.accuracy": 0.5161943319838057,
+          "logreg_C0.05.balanced_accuracy": 0.4906928987811341,
+          "logreg_C0.05.brier_skill_vs_baseline": -0.005566466090415334,
+          "logreg_C0.1.brier": 0.25376205996346307,
+          "logreg_C0.1.log_loss": 0.7026576818047081,
+          "logreg_C0.1.accuracy": 0.5161943319838057,
+          "logreg_C0.1.balanced_accuracy": 0.4915209326974033,
+          "logreg_C0.1.brier_skill_vs_baseline": -0.010138412795706486,
+          "logreg_C1.0.brier": 0.2564382863881406,
+          "logreg_C1.0.log_loss": 0.7088304484632282,
+          "logreg_C1.0.accuracy": 0.5050607287449392,
+          "logreg_C1.0.balanced_accuracy": 0.48327371489136195,
+          "logreg_C1.0.brier_skill_vs_baseline": -0.02079153845718218,
+          "hgb_d2.brier": 0.2552636799312617,
+          "hgb_d2.log_loss": 0.7043638909520972,
+          "hgb_d2.accuracy": 0.5141700404858299,
+          "hgb_d2.balanced_accuracy": 0.4938228669846317,
+          "hgb_d2.brier_skill_vs_baseline": -0.016115839094629436
+        },
+        "tags": {
+          "data_version": "42b763422347afac23e5491c4f9b03a7",
+          "chosen": "logreg_C0.001"
+        },
+        "artifacts": [
+          "model_selection.json"
+        ]
+      }
+    ]
+  }
+}
