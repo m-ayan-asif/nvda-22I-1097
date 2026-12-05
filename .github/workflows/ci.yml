@@ -32,7 +32,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Materialize data from packaged DVC remote
-        run: uv run dvc pull
+        run: uv run dvc pull -r azure-public || uv run dvc pull -r localstore
 
       - name: Run tests
         run: |

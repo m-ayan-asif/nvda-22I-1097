@@ -113,7 +113,8 @@ You can change host ports with `APP_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT`, `A
 | Remote | Location | Use |
 |---|---|---|
 | `localstore` (default) | `dvc-store/`, committed to Git as a packaged cache | `uv run dvc pull` works offline right after `git clone`. CI uses it as well. |
-| `azure` | Azure Blob (public-read) remote `azure` — _details to be filled in_ | `uv run dvc pull -r azure` |
+| `azure-public` | Azure Blob container `nvda-dvc` (storage account `nvda22i1097dvc`, anonymous read-only over HTTPS) holding both data versions | `uv run dvc pull -r azure-public` — no credentials needed. This is the remotely hosted copy; CI pulls from it and falls back to `localstore`. |
+| `azure` | Same container through the Azure API, used only for `dvc push` (key kept in git-ignored `.dvc/config.local`) | `uv run dvc push -r azure` |
 
 ## MLflow lineage and model registry
 

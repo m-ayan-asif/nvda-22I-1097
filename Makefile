@@ -44,7 +44,7 @@ config: ## Validate the compose file
 	$(COMPOSE) config -q
 
 data: ## Fetch the DVC-tracked dataset
-	$(RUN) dvc pull
+	$(RUN) dvc pull -r azure-public || $(RUN) dvc pull -r localstore
 
 docker-test: ## Run `make test` inside the running app container
 	$(COMPOSE) exec app make test
