@@ -13,11 +13,15 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse, Response
+import hmac
+import os
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from nvda import metrics
+from nvda import control, metrics
+from nvda.control_page import PAGE
 from nvda.config import ConfigError, Settings, load_settings
 
 log = logging.getLogger(__name__)
@@ -57,7 +61,8 @@ def _build_agent(settings: Settings) -> Any:
 
 def create_app(settings: Settings | None = None, agent: Any = None, start_agent: bool = True) -> FastAPI:
     state: dict[str, Any] = {"settings": settings, "agent": agent, "config_error": None,
-                             "agent_error": None, "task": None}
+                             "agent_error": None, "task": None,
+                             "base_settings": None, "lock": asyncio.Lock()}
 
     def _load_settings() -> None:
         if state["settings"] is None:
@@ -75,40 +80,81 @@ def create_app(settings: Settings | None = None, agent: Any = None, start_agent:
                 state["config_error"] = str(exc)
                 log.error("CONFIG_ERROR: %s", exc)
 
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        _load_settings()
-        if state["agent"] is None and start_agent and state["settings"] is not None:
+    def _launch(settings_: Settings) -> None:
+        """Build an agent for ``settings_`` and run it as a background task."""
+        state["settings"], state["config_error"], state["agent_error"] = settings_, None, None
+        if settings_.is_replay:
             try:
-                state["agent"] = _build_agent(state["settings"])
-            except Exception as exc:  # agent module not ready / construction failed
-                state["agent_error"] = f"{type(exc).__name__}: {exc}"
-                log.exception("agent unavailable; running degraded (health only)")
-        ag = state["agent"]
-        if ag is not None and start_agent and hasattr(ag, "run"):
-            async def _runner():
-                try:
-                    await ag.run()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    state["agent_error"] = f"{type(exc).__name__}: {exc}"
-                    log.exception("agent task crashed")
-            state["task"] = asyncio.create_task(_runner(), name="nvda-agent")
+                settings_.validate_replay()
+            except ConfigError as exc:
+                state["config_error"] = str(exc)
         try:
-            yield
-        finally:
-            task = state["task"]
-            if task is not None and not task.done():
-                stop = getattr(state["agent"], "stop", None)
-                if callable(stop):
-                    with contextlib.suppress(Exception):
-                        res = stop()
-                        if asyncio.iscoroutine(res):
-                            await asyncio.wait_for(res, timeout=5)
+            state["agent"] = _build_agent(settings_)
+        except Exception as exc:  # agent module not ready / construction failed
+            state["agent"] = None
+            state["agent_error"] = f"{type(exc).__name__}: {exc}"
+            log.exception("agent unavailable; running degraded (health only)")
+            return
+        _run_task()
+
+    def _run_task() -> None:
+        ag = state["agent"]
+        if ag is None or not hasattr(ag, "run"):
+            return
+
+        async def _runner():
+            try:
+                await ag.run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                state["agent_error"] = f"{type(exc).__name__}: {exc}"
+                log.exception("agent task crashed")
+        state["task"] = asyncio.create_task(_runner(), name="nvda-agent")
+
+    async def _halt() -> None:
+        task = state["task"]
+        if task is not None and not task.done():
+            stop = getattr(state["agent"], "stop", None)
+            if callable(stop):
+                with contextlib.suppress(Exception):
+                    res = stop()
+                    if asyncio.iscoroutine(res):
+                        await asyncio.wait_for(res, timeout=5)
+            with contextlib.suppress(BaseException):
+                await asyncio.wait_for(asyncio.shield(task), timeout=10)
+            if not task.done():
                 task.cancel()
                 with contextlib.suppress(BaseException):
                     await task
+        store = getattr(state["agent"], "store", None)
+        if store is not None and hasattr(store, "close"):
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(store.close)
+        state["task"] = None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        _load_settings()
+        s = state["settings"]
+        if s is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(control.ensure_dataset, s)
+            state["base_settings"] = control.offline_settings(s)
+            if not s.is_replay and start_agent and state["agent"] is None:
+                resumed = control.load_runtime(s)  # demo connection survives restarts
+                if resumed is not None:
+                    log.info("resuming persisted demo connection (session %s)", resumed.session_id)
+                    state["settings"] = s = resumed
+                    state["config_error"] = None
+        if state["agent"] is None and start_agent and s is not None:
+            _launch(s)
+        elif start_agent:
+            _run_task()
+        try:
+            yield
+        finally:
+            await _halt()
 
     app = FastAPI(title="NVDA market intelligence", version="1.0", lifespan=lifespan)
     app.state.nvda = state
@@ -209,6 +255,75 @@ def create_app(settings: Settings | None = None, agent: Any = None, start_agent:
     @app.get("/agent/status")
     def agent_status():
         return _status()
+
+    # ------------------------------------------------------------ hosted demo control
+    def _check_key(request: Request) -> None:
+        key = os.environ.get("CONTROL_KEY")
+        if key and not hmac.compare_digest(request.headers.get("x-control-key", ""), key):
+            raise HTTPException(403, "control key required")
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index():
+        return HTMLResponse(PAGE)
+
+    @app.get("/control/info")
+    def control_info():
+        s = state["settings"]
+        return {"roll_no": _roll_no(), "mode": s.data_mode if s else None,
+                "session_id": s.session_id if s and s.is_replay else None,
+                "market_api_host": (control.urlparse(s.market_api_url).netloc
+                                    if s and s.is_replay and s.market_api_url else None),
+                "running": bool(state["task"] is not None and not state["task"].done()),
+                "control_key_required": bool(os.environ.get("CONTROL_KEY"))}
+
+    @app.get("/control/events")
+    def control_events(n: int = 25):
+        s = state["settings"]
+        return {"events": _scrub(control.tail_events(s, max(1, min(n, 200)))) if s else []}
+
+    @app.post("/control/start")
+    async def control_start(request: Request):
+        _check_key(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "JSON body required")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "JSON object required")
+        base = state["base_settings"] or state["settings"]
+        if base is None:
+            raise HTTPException(503, state["config_error"] or "service not configured")
+        try:
+            url, token, sid = control.validate_connection(
+                body.get("market_api_url"), body.get("market_api_token"), body.get("session_id"))
+        except control.ControlError as exc:
+            raise HTTPException(exc.status, str(exc))
+        async with state["lock"]:
+            cur = state["settings"]
+            if cur is not None and cur.is_replay and state["task"] is not None and not state["task"].done():
+                raise HTTPException(409, f"a replay session ({cur.session_id}) is already running; stop it first")
+            try:
+                facts = await asyncio.to_thread(control.probe, url, token, sid)
+            except control.ControlError as exc:
+                raise HTTPException(exc.status, str(exc))
+            new = control.replay_settings(base, url, token, sid)
+            await asyncio.to_thread(control.save_runtime, base, url, token, sid)
+            await _halt()
+            _launch(new)
+            log.info("demo control: switched to replay session %s", sid)
+        return {"started": True, "mode": "replay", "session": facts}
+
+    @app.post("/control/stop")
+    async def control_stop(request: Request):
+        _check_key(request)
+        base = state["base_settings"]
+        if base is None:
+            raise HTTPException(503, "service not configured")
+        async with state["lock"]:
+            await asyncio.to_thread(control.clear_runtime, base)
+            await _halt()
+            _launch(base)
+        return {"stopped": True, "mode": "offline"}
 
     return app
 
