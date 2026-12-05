@@ -14,6 +14,8 @@ Related documents: [PLAN.md](PLAN.md) (initial plan and how it changed), [DECISI
 [docs/AGENT.md](docs/AGENT.md), [docs/CI.md](docs/CI.md), [docs/DATA_VERSIONS.md](docs/DATA_VERSIONS.md),
 [challenge.md](challenge.md), [submission.json](submission.json).
 
+**Submitted code commit:** `c40d0f96575ec8e95649868bc0ff1ac30518d46f` (the commit after it only adds this line to the README).
+
 ## Links
 
 | What | URL |
