@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 import nvda.agent as agent_mod
 from mock.mock_server import RACE_EVENT, app as mock_app
 from nvda import policy
-from nvda.agent import Agent
+from nvda.agent import Agent, blend_weight
 from nvda.client import Result
 from nvda.config import load_settings
 from nvda.data import canonical_sha256, load_dataset
@@ -308,7 +308,10 @@ async def test_gate_decides_serving_model(tmp_path, mock, champion_dir, monkeypa
     evs = _events(agent)
     p1 = agent.store.get_decision(SID, "evt-0001")["payload"]
     pred1 = next(e for e in evs if e["action"] == "PREDICT" and e["event_id"] == "evt-0001")
-    assert pred1["details"]["shrink_weight"] == policy.DRIFT_SHRINK_WEIGHT and p1["drift_detected"] is True
+    # (b) an active drift alert raises the effective weight to DRIFT_SHRINK_WEIGHT
+    assert pred1["details"]["blend_weight"] == max(policy.BASE_BLEND_WEIGHT, policy.DRIFT_SHRINK_WEIGHT)
+    assert pred1["details"]["drift_shrink_applied"] is True and p1["drift_detected"] is True
+    assert p1["probability_up"] == pred1["details"]["p_final"]
     later = [agent.store.get_decision(SID, "evt-%04d" % k)["payload"] for k in (2, 3)]
     if passed:
         prom = next(e for e in evs if e["action"] == "PROMOTE" and e["event_id"] == "evt-0001")
@@ -318,7 +321,7 @@ async def test_gate_decides_serving_model(tmp_path, mock, champion_dir, monkeypa
         assert all(p["model_version"] == new for p in later)
         assert (ModelRegistry(tmp_path / "models").current() or {})["champion"] == new
         assert next(e for e in evs if e["action"] == "PREDICT" and e["event_id"] == "evt-0002")[
-            "details"]["shrink_weight"] == 0.0
+            "details"]["blend_weight"] == policy.BASE_BLEND_WEIGHT  # alert cleared by promotion
     else:
         assert any(e["action"] == "REJECT" for e in evs) and not any(
             e["action"] == "PROMOTE" and e["event_id"] for e in evs)
@@ -425,3 +428,53 @@ async def test_decision_exception_abstains_once(tmp_path, mock, champion_dir, mo
     assert "boom in decide" in err["details"]["error"]
     assert sum(1 for e in evs if e["action"] == "FETCH" and e["outcome"] == "OK") == 1
     assert len(_preds(agent)) == 1 and len(mock.get("/admin/state").json()["predictions"]) == 1
+
+
+# --------------------------------------------------------------------- permanent baseline blend
+def _expected_p(d):
+    w = d["blend_weight"]
+    p = (1 - w) * d["p_model"] + w * d["p_baseline"]
+    return round(min(max(p, policy.PROB_CLIP[0]), policy.PROB_CLIP[1]), 6)
+
+
+async def test_blend_applied_without_drift_and_matches_payload(tmp_path, mock, champion_dir, monkeypatch):
+    monkeypatch.setattr(agent_mod, "check_drift", _forced_drift(trigger_index=-1))  # never detected
+    agent = _agent(tmp_path, mock, champion_dir)
+    task = await _start(agent)
+    await _run_events(mock, agent, 2)
+    await _stop(agent, task)
+    preds = [e for e in _events(agent) if e["action"] == "PREDICT"]
+    assert len(preds) == 2
+    for e in preds:
+        d = e["details"]
+        assert d["model_kind"] == "champion" and d["drift_shrink_applied"] is False
+        assert d["blend_weight"] == policy.BASE_BLEND_WEIGHT  # (a) always-on blend
+        assert abs(d["p_final"] - _expected_p(d)) <= 1e-6
+        p = agent.store.get_decision(SID, e["event_id"])["payload"]
+        assert p["probability_up"] == d["p_final"]  # (d) payload == trace
+        assert p["direction"] == ("UP" if d["p_final"] > 0.5 else "DOWN")
+
+
+async def test_baseline_fallback_is_not_double_blended(tmp_path, mock, monkeypatch):
+    from nvda.train import InsufficientDataError
+
+    def no_train(*a, **k):
+        raise InsufficientDataError("forced: no bootstrap model")
+    monkeypatch.setattr(agent_mod, "train_candidate", no_train)
+    agent = _agent(tmp_path, mock)  # empty models dir -> serving baseline-fallback
+    task = await _start(agent)
+    assert agent.serving.kind == "baseline-fallback"
+    await _run_events(mock, agent, 1)
+    await _stop(agent, task)
+    d = next(e for e in _events(agent) if e["action"] == "PREDICT")["details"]
+    assert d["model_kind"] == "baseline-fallback" and d["blend_weight"] == 0.0  # (c)
+    assert d["p_final"] == round(d["p_model"], 6)
+    assert agent.store.get_decision(SID, "evt-0001")["payload"]["probability_up"] == d["p_final"]
+
+
+def test_blend_weight_rules():
+    assert blend_weight("champion", 0.55, False) == (policy.BASE_BLEND_WEIGHT, False)
+    assert blend_weight("previous", 0.55, True) == (max(policy.BASE_BLEND_WEIGHT, policy.DRIFT_SHRINK_WEIGHT),
+                                                    policy.DRIFT_SHRINK_WEIGHT > policy.BASE_BLEND_WEIGHT)
+    assert blend_weight("baseline-fallback", 0.55, True) == (0.0, False)
+    assert blend_weight("champion", None, True) == (0.0, False)

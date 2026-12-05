@@ -153,6 +153,9 @@ The task is to predict the label `close[t+1] > close[t]`, where ties count as DO
 - **Honest reading:** the model has no real directional skill (balanced accuracy ≈ 0.50). The small Brier
   improvement comes from calibration: strong regularisation keeps the probabilities close to the base rate. That is
   the intended behaviour for a near-random target.
+- **Served probability:** always a 50/50 blend of the model and the instructor-rule rolling-60 baseline
+  (`BASE_BLEND_WEIGHT`), because the model is essentially a low-variance base-rate estimate (AUC 0.511) that loses to
+  the rolling baseline under a base-rate shift (DECISIONS.md "Limits of the evidence").
 
 ## Drift detection and adaptation
 
@@ -163,8 +166,8 @@ rationale and calibration are in [DECISIONS.md](DECISIONS.md) ("Drift detection"
   statistics: volatility ratio (>2.0 or <0.35), log-volume shift (>2.0 reference std), and a KS test on returns (p<0.01).
   **Performance drift**: the rolling Brier over the last 20 matured predictions is more than 0.05 worse than the
   baseline.
-- Alerts are edge-triggered with a 5-event cooldown. While an alert is active, the served probability is shrunk 50/50
-  toward the baseline, and a retrain runs in the background. The quality gate (finite, in range, not worse than the
+- Alerts are edge-triggered with a 5-event cooldown. While an alert is active, the baseline weight of the always-on
+  blend rises from 0.5 to 0.75 (`DRIFT_SHRINK_WEIGHT`), and a retrain runs in the background. The quality gate (finite, in range, not worse than the
   incumbent or baseline on the recent holdout) then decides between promote+reload+sha-verify and reject (the
   incumbent stays). Serving falls back champion -> previous -> `baseline-fallback`.
 

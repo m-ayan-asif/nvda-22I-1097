@@ -85,6 +85,20 @@ def _labeled_rows(history: pd.DataFrame) -> int:
     return int(min(len(X), policy.TRAIN_WINDOW))
 
 
+def blend_weight(model_kind: str | None, p_baseline: float | None, shrink_active: bool) -> tuple[float, bool]:
+    """Effective baseline weight and whether the drift shrink raised it.
+
+    Always-on blend BASE_BLEND_WEIGHT; while a drift alert is active
+    max(BASE_BLEND_WEIGHT, DRIFT_SHRINK_WEIGHT). A baseline-fallback model already
+    outputs the baseline, so it is never blended again (weight 0)."""
+    if p_baseline is None or model_kind == "baseline-fallback":
+        return 0.0, False
+    w = policy.BASE_BLEND_WEIGHT
+    if shrink_active and policy.DRIFT_SHRINK_WEIGHT > w:
+        return policy.DRIFT_SHRINK_WEIGHT, True
+    return w, False
+
+
 class Agent:
     def __init__(self, settings: Settings, registry: ModelRegistry | None = None,
                  store: StateStore | None = None, client: MarketClient | None = None,
@@ -827,7 +841,7 @@ class Agent:
             except Exception as exc:  # noqa: BLE001
                 return abstain("MODEL_UNAVAILABLE", "no model could produce a probability",
                                error=str(exc)[:300], model_error=err)
-        w = policy.DRIFT_SHRINK_WEIGHT if (shrink_active and p_base is not None) else 0.0
+        w, drift_shrink = blend_weight(model.kind, p_base, shrink_active)
         p = (1 - w) * p_model + w * (p_base if p_base is not None else 0.0)
         p = round(min(max(p, policy.PROB_CLIP[0]), policy.PROB_CLIP[1]), 6)
         if not math.isfinite(p):
@@ -837,7 +851,8 @@ class Agent:
                    "probability_up": p, "model_version": model.version, "model_sha256": model.sha256,
                    "trained_through": mtt, "reason_code": "OK"}
         self._record("PREDICT", "PREDICTED", event_id=eid, model_version=model.version, details={
-            "p_model": p_model, "p_baseline": p_base, "shrink_weight": w, "p_final": p,
+            "p_model": p_model, "p_baseline": p_base, "blend_weight": w,
+            "drift_shrink_applied": drift_shrink, "p_final": p,
             "model_kind": model.kind, "model_sha256": model.sha256, "trained_through": mtt,
             "model_error": err, "features": {k: float(v) for k, v in X.iloc[0].items()}})
         return payload

@@ -34,7 +34,10 @@ TRAIN_FAILED, PROMOTION_FAILED, AUTH_FAILED, LOOP_EXCEPTION, ...).
 4. DRIFT_CHECK (`nvda.drift.check_drift`) -> statistic/threshold/window in evidence.
 5. Decide: INVALID_DATA if the as_of bar is invalid or the snapshot cannot be serialized; INSUFFICIENT_DATA if
    features cannot be computed; else predict with champion -> previous -> baseline-fallback (model trained_through
-   must be <= as_of), shrink toward the baseline while a drift alert is active; MODEL_UNAVAILABLE if nothing works.
+   must be <= as_of); blend with the rolling-60 baseline: weight 0.5 always (`BASE_BLEND_WEIGHT`), 0.75 while a
+   drift alert is active (`DRIFT_SHRINK_WEIGHT`), 0 for `baseline-fallback` (no double blend); PREDICT details carry
+   p_model, p_baseline, blend_weight, drift_shrink_applied, p_final (= payload probability_up). MODEL_UNAVAILABLE if
+   nothing works.
 6. `store.save_pending` (persist before send) -> POST with retry until the deadline (one predictions.jsonl record per
    attempt) -> attach receipt. 409/401/403/422 are not retried.
 7. If drift was actionable (or a retrain is pending) -> background retrain -> gate -> promote/reject.

@@ -116,10 +116,15 @@ shocked bars). The vol_shock detection -> retrain path is asserted in tests/test
 - **Edge-triggered:** `actionable = detected and (no active alert or >= DRIFT_COOLDOWN_EVENTS=5 events since the last
   actionable alert)`. The alert re-arms when a check is clean. A persistent shift therefore retrains at most every 5
   events, which matches `RETRAIN_MIN_NEW_LABELS`=5 new labels per retrain.
-- **Immediate mitigation:** while the alert is active, the served probability is shrunk toward the baseline,
-  `p = 0.5*p_model + 0.5*p_baseline` (`DRIFT_SHRINK_WEIGHT`), recorded in PREDICT details (p_model, p_baseline, weight,
-  p_final). Shrinkage stops when a candidate trained on post-shift data is promoted or drift disappears. We never
-  abstain for drift alone (DRIFT_UNSAFE unused): a shrunk forecast scores better than an abstention (Brier 1.0).
+- **Permanent baseline blend + drift shrink:** every PREDICTED probability from a trained model (champion/previous)
+  is `p = (1-w)*p_model + w*p_baseline`, with `p_baseline` = instructor-rule rolling-60 UP fraction on the current valid
+  history and `w = BASE_BLEND_WEIGHT` = 0.5 always. While a drift alert is active, `w = max(BASE_BLEND_WEIGHT,
+  DRIFT_SHRINK_WEIGHT)` = 0.75: after a detected shift the stale model is least trustworthy and the rolling-60 baseline
+  adapts fastest, but the model's variance reduction is kept. Shrinkage returns to 0.5 when a candidate trained on
+  post-shift data is promoted or drift clears. A `baseline-fallback` model already outputs the baseline and is not
+  blended again. PREDICT details record p_model, p_baseline, blend_weight, drift_shrink_applied and p_final (the
+  payload probability, clipped to PROB_CLIP and rounded to 6 decimals). Why permanent: see "Limits of the evidence".
+  We never abstain for drift alone (DRIFT_UNSAFE unused): a hedged forecast scores better than an abstention.
 - **Mandatory retrain:** every actionable alert records RETRAIN_REQUESTED (details: trigger DRIFT_CHECK evidence_id,
   label counts) and starts training in the background (ProcessPoolExecutor(1, spawn) so polling/submission never
   block; falls back to a thread if the pool cannot start). TRAIN details carry data version
@@ -138,3 +143,36 @@ shocked bars). The vol_shock detection -> retrain path is asserted in tests/test
   session-level (event_id null) retrain is requested.
 - **Validation metric:** `nvda_data_validation_failures_total` increments by the number of failing bar issues per
   snapshot (summary rules `as_of_mismatch`, `latest_invalid`, `not_ascending` and harmless `duplicate_identical` excluded).
+
+## Limits of the evidence (conceptual audit)
+Measured on the walk-forward data (n=988 out-of-sample predictions):
+
+| predictor | Brier |
+|---|---|
+| rolling-60 baseline (base60) | 0.25122 |
+| constant UP rate, 250 days | 0.24837 |
+| constant UP rate, 750 days | 0.24815 |
+| expanding UP rate | 0.24828 |
+| logistic regression (champion family) | 0.24784 |
+| 50/50 blend LR + base60 | 0.24859 |
+
+- LR - const750 = -0.00031 (95% block-bootstrap CI [-0.00120, +0.00066], P(better)=0.72); LR - base60 = -0.00338
+  (CI [-0.00628, -0.00035]). AUC 0.511; LR output range 0.485-0.603 (near-constant, reliability roughly flat). The
+  model's skill is **variance reduction of the base-rate estimate, not directional skill**.
+- Base-rate-shift stress: at a true UP rate of 0.65 the constant model scores Brier 0.2404 vs rolling-60 0.2218; at
+  0.40: 0.2553 vs 0.2479. A long-window model loses exactly when the instructor shifts price behaviour.
+- Drift-detection power within 20 post-shift events (trained_through = onset): return shift +1%/day 0.47, -1%/day
+  0.33, +0.4%/day 0.07, volatility x3 0.82; no-shift false alarm 0.03. Direction/base-rate shifts are mostly
+  undetectable at replay sample sizes.
+- Cost of hedging: the 50/50 blend scores 0.24859 vs LR-only 0.24784 when stationary (~0.006 skill marks; the skill
+  component 2*(1-M/B) is only ~0.02-0.03 marks for any model here), while it recovers a large part of the rolling-60
+  advantage under a shift.
+- Quality gate: the sd of a 60-row Brier difference is ~0.0017 vs tolerances 0.005/0.010, so the gate is a **sanity
+  gate** that rejects broken candidates but cannot rank near-identical ones.
+- The performance-drift detector (rolling Brier margin 0.05) is a backstop only: the noise of a 20-event Brier
+  difference is ~0.007 and a reliable detection would need far more than the ~30 matured labels of a replay.
+
+**Design response:** because detecting the harmful kind of shift is statistically infeasible at this sample size, the
+blend with the baseline is permanent (`BASE_BLEND_WEIGHT`=0.5), strengthened to 0.75 while a drift alert is active;
+retraining/gating remain the mandatory, auditable reaction to detected drift. Model artifacts were not retrained for
+this change (the blend is applied at serving time).

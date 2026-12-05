@@ -41,9 +41,19 @@ GATE_HOLDOUT = 60             # most recent labeled rows held out for the gate
 GATE_MAX_DELTA_VS_INCUMBENT = 0.005   # cand Brier <= incumbent Brier + delta
 GATE_MAX_DELTA_VS_BASELINE = 0.01     # cand Brier <= baseline Brier + delta
 
-# ---- Behaviour while drift is active ------------------------------------------
+# ---- Blend with the baseline (always on) -----------------------------------------
+# Every PREDICTED probability from a trained model (champion/previous) is blended with
+# the instructor-rule baseline (rolling-60 UP fraction on the current valid history):
+#   p = (1 - w) * p_model + w * p_baseline
+# The trained model is essentially a low-variance base-rate estimate (AUC 0.511) and
+# loses to the rolling-60 baseline under a base-rate shift, while such shifts are
+# mostly undetectable within 20-30 events. Rationale: DECISIONS.md ("Reaction to
+# drift", "Limits of the evidence (conceptual audit)").
+BASE_BLEND_WEIGHT = 0.5
+
 # While a drift/bias alert is active (until a model trained on post-shift data is
-# promoted), shrink the served probability toward the baseline:
-#   p = (1 - DRIFT_SHRINK_WEIGHT) * p_model + DRIFT_SHRINK_WEIGHT * p_baseline
-# Set to 0.0 to disable. Rationale in DECISIONS.md ("Reaction to drift").
-DRIFT_SHRINK_WEIGHT = 0.5
+# promoted, or drift clears) the hedge is strengthened:
+#   w = max(BASE_BLEND_WEIGHT, DRIFT_SHRINK_WEIGHT)
+# 0.75: after a detected shift the stale model is least trustworthy and the rolling-60
+# baseline adapts fastest, but the model still contributes its variance reduction.
+DRIFT_SHRINK_WEIGHT = 0.75
