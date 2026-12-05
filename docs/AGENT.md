@@ -46,3 +46,20 @@ settled, outbox, kv: `drift:<session>`, `retrain_pending`), `snapshots/<session>
 
 Offline: session_id `offline`, event_id `offline-<as_of>`, target_date null (never computed), predictions.jsonl record
 with `attempt_no` 0, `http_status` null, `receipt` null, `error` "offline: not submitted".
+
+## Robustness rules
+- Warm-up bars are merged only from a WAITING snapshot (`event_id` null); an OPEN snapshot seen during warm-up is
+  left to the OPEN path.
+- Bars are re-fetched until `deadline - (2 s submit margin + 1 s decide time)`. If none could be obtained (and the
+  event did not move on) the agent submits a justified `ABSTAINED/INVALID_DATA` envelope with `data_sha256` null
+  (ABSTAIN reason "bars unavailable before deadline") instead of missing the event.
+- Any exception in validate/drift/decide is caught: ERROR `DECISION_FAILED` trace + one persisted and submitted
+  `ABSTAINED/MODEL_UNAVAILABLE` envelope, so every event gets exactly one decision and is never re-fetched.
+- `attempt_no` in predictions.jsonl is persisted per (session, event) in SQLite kv (`attempts:<session>:<event>`) and
+  keeps increasing across polls and restarts.
+- Session-poll failures back off to `max(poll, min(2*poll, 10 s))` (or Retry-After if longer) with one ERROR trace per
+  failure streak.
+- FINISHED: final bars are retried with backoff until `evidence_deadline_utc`; a pending (blocked) retrain is
+  resumed and awaited before the evidence outbox is drained.
+- Bootstrap training (no champion in MODELS_DIR) runs before polling starts. It takes ~2 s on the dev CSV (well within
+  the WAITING phase and far below a 90 s event window), so it is kept synchronous for simplicity.

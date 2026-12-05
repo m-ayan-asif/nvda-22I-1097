@@ -27,7 +27,7 @@ import pandas as pd
 
 from nvda import metrics as metrics_mod
 from nvda import policy
-from nvda.client import MarketClient, Result, send_with_retry
+from nvda.client import DEADLINE_MARGIN_S, MarketClient, Result, send_with_retry
 from nvda.config import ConfigError, Settings, load_settings
 from nvda.data import canonical_sha256, frame_to_bars, load_dataset
 from nvda.drift import DriftResult, baseline_prob_at, check_drift
@@ -49,7 +49,8 @@ STATES = ("STARTING", "CONFIG_ERROR", "OFFLINE_READY", "WAITING", "PROCESSING", 
 # validation rules that summarise other issues or are harmless (not counted as failed bars)
 _NON_FAILURE_RULES = {"duplicate_identical", "not_ascending", "as_of_mismatch", "latest_invalid"}
 _RETRYABLE_DECISION_STATUSES = {"PENDING", "FAILED"}
-FETCH_MARGIN_S = 3.0
+DECIDE_TIME_S = 1.0  # time reserved to decide + submit after the last fetch attempt
+FETCH_MARGIN_S = DEADLINE_MARGIN_S + DECIDE_TIME_S
 
 
 def _now() -> datetime:
@@ -386,9 +387,13 @@ class Agent:
                 else:
                     failures += 1
                     log.warning("session poll failed: %s", res.error)
-                    wait = min(30.0, self._poll_interval(None) * (2 ** min(failures, 4)))
-                    if res.http_status in (401, 403):
-                        self._record("ERROR", "AUTH_FAILED", details={"http_status": res.http_status,
+                    poll = self._poll_interval(None)
+                    wait = max(poll, min(2 * poll, 10.0))
+                    if res.retry_after:
+                        wait = max(wait, res.retry_after)
+                    if failures == 1:  # one ERROR trace per failure streak
+                        outcome = "AUTH_FAILED" if res.http_status in (401, 403) else "SESSION_POLL_FAILED"
+                        self._record("ERROR", outcome, details={"http_status": res.http_status,
                                      "error": res.error}, model_version=None)
             except Exception as exc:  # noqa: BLE001 - never die in the loop
                 log.exception("poll iteration failed")
@@ -396,7 +401,11 @@ class Agent:
             if finished:
                 break
             await self._sleep(wait)
-        # FINISHED (or stopping): let a running retrain finish, then drain evidence until cutoff.
+        # FINISHED (or stopping): resume a pending retrain, let it finish, then drain evidence until cutoff.
+        if finished and not self._stopping and self.store.get("retrain_pending") and not (
+                self._retrain_task is not None and not self._retrain_task.done()):
+            p = self.store.get("retrain_pending") or {}
+            self._schedule_retrain(p.get("reason", "pending"), p.get("trigger"), None, resumed=True)
         if self._retrain_task is not None and not self._stopping:
             try:
                 await self._retrain_task
@@ -482,6 +491,8 @@ class Agent:
         if not (res.ok and isinstance(res.body, dict)):
             log.warning("warm-up bars failed: %s", res.error)
             return False
+        if res.body.get("event_id") is not None:
+            return False  # an event opened meanwhile: the OPEN path handles this snapshot
         self._warmup_done = True
         bars = res.body.get("bars")
         sid = self.settings.session_id
@@ -542,7 +553,8 @@ class Agent:
             self._schedule_retrain(p.get("reason", "pending"), p.get("trigger"), sess.get("event_id"),
                                    resumed=True)
 
-    def _fetch_bars(self, sess: dict, deadline: datetime | None) -> dict | None:
+    def _fetch_bars(self, sess: dict, deadline: datetime | None) -> tuple[dict | None, bool]:
+        """Returns (body, moved_on). moved_on=True: the session advanced, do not decide."""
         sid, eid, as_of = sess["session_id"], sess["event_id"], sess.get("as_of")
         attempt = 0
         while not self._stopping:
@@ -552,7 +564,7 @@ class Agent:
             if body is not None:
                 ident = (body.get("session_id"), body.get("event_id"), body.get("as_of"))
                 if ident == (sid, eid, as_of):
-                    return body
+                    return body, False
                 self._record("FETCH", "MISMATCH_DISCARDED", event_id=eid, details={
                     "expected": {"session_id": sid, "event_id": eid, "as_of": as_of},
                     "received": {"session_id": ident[0], "event_id": ident[1], "as_of": ident[2]},
@@ -560,19 +572,23 @@ class Agent:
                 s2 = self.client.get_session()
                 if s2.ok and isinstance(s2.body, dict) and (
                         s2.body.get("event_id") != eid or s2.body.get("phase") != "OPEN"):
-                    return None  # the event moved on; the main loop handles the new one
+                    return None, True  # the event moved on; the main loop handles the new one
             else:
                 log.warning("bars fetch failed (attempt %d): %s", attempt, res.error)
-            if deadline is not None and (deadline - _now()).total_seconds() < FETCH_MARGIN_S:
-                break
-            if deadline is None and attempt >= 5:
-                break
             wait = min(2.0, 0.2 * attempt)
             if res.retry_after:
                 wait = min(5.0, max(wait, res.retry_after))
+            if deadline is not None:
+                remaining = (deadline - _now()).total_seconds() - FETCH_MARGIN_S
+                if remaining <= 0:
+                    break
+                wait = min(wait, remaining)
+            elif attempt >= 5:
+                break
             time.sleep(wait)
-        self._record("ERROR", "FETCH_FAILED", event_id=eid, details={"attempts": attempt})
-        return None
+        self._record("ERROR", "FETCH_FAILED", event_id=eid, details={"attempts": attempt,
+                     "error": res.error if not self._stopping else "stopping"})
+        return None, self._stopping
 
     def _process_event_sync(self, sess: dict, t0: float) -> dict | None:
         sid, eid = sess["session_id"], sess["event_id"]
@@ -585,18 +601,31 @@ class Agent:
                 deadline = parse_utc(sess["deadline_utc"])
             except ValueError:
                 deadline = None
-        body = self._fetch_bars(sess, deadline)
-        if body is None:
+        body, moved_on = self._fetch_bars(sess, deadline)
+        if body is None and moved_on:
             self.state = "WAITING"
             return None
-        bars = body.get("bars")
-        snap = self._archive(sid, eid, body)
-        data_sha = canonical_sha256(bars) if isinstance(bars, list) else None
-        self._record("FETCH", "OK", event_id=eid, details={
-            "n_bars": len(bars) if isinstance(bars, list) else None, "as_of": as_of,
-            "data_sha256": data_sha, "snapshot": snap, "limit": self.settings.bars_limit})
-        out = self._analyze_and_decide(sid, eid, as_of, target, bars if isinstance(bars, list) else [],
-                                       data_sha, merge=True, settle=True)
+        if body is None:
+            # justified abstention instead of a miss: no authoritative snapshot before the deadline
+            out = {"payload": self._abstain_payload(sid, eid, as_of, target, "INVALID_DATA", None,
+                                                    "bars unavailable before deadline")}
+        else:
+            bars = body.get("bars")
+            snap = self._archive(sid, eid, body)
+            data_sha = canonical_sha256(bars) if isinstance(bars, list) else None
+            self._record("FETCH", "OK", event_id=eid, details={
+                "n_bars": len(bars) if isinstance(bars, list) else None, "as_of": as_of,
+                "data_sha256": data_sha, "snapshot": snap, "limit": self.settings.bars_limit})
+            try:
+                out = self._analyze_and_decide(sid, eid, as_of, target, bars if isinstance(bars, list) else [],
+                                               data_sha, merge=True, settle=True)
+            except Exception as exc:  # noqa: BLE001 - every event still gets exactly one decision
+                log.exception("decision pipeline failed for %s", eid)
+                err = f"{type(exc).__name__}: {exc}"[:500]
+                self._record("ERROR", "DECISION_FAILED", event_id=eid, details={"error": err})
+                code = "MODEL_UNAVAILABLE" if data_sha is not None else "INVALID_DATA"
+                out = {"payload": self._abstain_payload(sid, eid, as_of, target, code, data_sha,
+                                                        "decision pipeline error", error=err)}
         payload = self.store.save_pending(sid, eid, out["payload"])
         self._latest_payload = payload
         self._submit(sid, eid, payload, sess.get("deadline_utc"))
@@ -610,6 +639,21 @@ class Agent:
             return {"retrain": {"reason": "drift: " + "; ".join(drift.reasons)[:300],
                                 "trigger": out.get("drift_evidence_id"), "event_id": eid}}
         return None
+
+    def _abstain_payload(self, sid: str, eid: str, as_of: str | None, target: str | None, code: str,
+                         data_sha: str | None, why: str, **extra: Any) -> dict:
+        s = self.serving
+        ok = s is not None and s.trained_through and as_of and str(s.trained_through) <= as_of
+        payload = {
+            "schema_version": policy.SCHEMA_VERSION, "roll_no": self.settings.roll_no, "session_id": sid,
+            "event_id": eid, "symbol": policy.SYMBOL, "as_of": as_of, "target_date": target,
+            "status": "ABSTAINED", "direction": None, "probability_up": None,
+            "model_version": s.version if ok else None, "model_sha256": s.sha256 if ok else None,
+            "trained_through": str(s.trained_through) if ok else None,
+            "data_sha256": data_sha, "drift_detected": bool(self.drift_detected), "reason_code": code,
+        }
+        self._record("ABSTAIN", code, event_id=eid, details={"reason": why, **extra})
+        return payload
 
     def _settle(self, sid: str, hist: pd.DataFrame) -> None:
         closes = dict(zip(hist["date"].astype(str), hist["close"].astype(float), strict=False))
@@ -809,8 +853,15 @@ class Agent:
         if deadline is None and max_attempts is None:
             max_attempts = 3
         before = self.store.get_decision(sid, eid)
-        res = send_with_retry(lambda: self.client.post_prediction(payload), deadline,
-                              self.plog.on_attempt(sid, eid, payload), max_attempts=max_attempts)
+        key = f"attempts:{sid}:{eid}"
+
+        def on_attempt(n: int, r: Result) -> None:
+            # attempt_no keeps increasing across polls/restarts for the same event
+            self.store.set(key, int(self.store.get(key, 0) or 0) + 1)
+            self.plog.record(sid, eid, int(self.store.get(key)), payload, r)
+
+        res = send_with_retry(lambda: self.client.post_prediction(payload), deadline, on_attempt,
+                              max_attempts=max_attempts)
         if res.ok:
             receipt = res.body or {}
             self.store.attach_receipt(sid, eid, receipt, "ACCEPTED")
@@ -842,7 +893,22 @@ class Agent:
     # ------------------------------------------------------------------ FINISHED
     def _finish(self, sess: dict) -> None:
         sid = sess["session_id"]
-        res = self.client.get_bars(self.settings.bars_limit)
+        attempt = 0
+        while True:
+            attempt += 1
+            res = self.client.get_bars(self.settings.bars_limit)
+            if (res.ok and isinstance(res.body, dict)) or self._stopping:
+                break
+            wait = min(10.0, 0.5 * 2 ** min(attempt, 5))
+            if res.retry_after:
+                wait = max(wait, min(res.retry_after, 30.0))
+            dl = self._evidence_deadline
+            if dl is None:
+                if attempt >= 5:
+                    break
+            elif (dl - _now()).total_seconds() <= wait:
+                break
+            time.sleep(wait)
         if res.ok and isinstance(res.body, dict):
             bars = res.body.get("bars") if isinstance(res.body.get("bars"), list) else []
             self._archive(sid, "final", res.body)

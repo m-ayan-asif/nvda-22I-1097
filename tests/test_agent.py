@@ -13,6 +13,7 @@ import nvda.agent as agent_mod
 from mock.mock_server import RACE_EVENT, app as mock_app
 from nvda import policy
 from nvda.agent import Agent
+from nvda.client import Result
 from nvda.config import load_settings
 from nvda.data import canonical_sha256, load_dataset
 from nvda.drift import DriftResult
@@ -96,7 +97,7 @@ async def _run_events(tc, agent, n, after_event=None):
 
 async def _start(agent):
     task = asyncio.create_task(agent.run())
-    await wait_for(lambda: agent.state == "WAITING", what="WAITING")
+    await wait_for(lambda: agent.state == "WAITING" and agent._warmup_done, what="WAITING + warm-up merged")
     return task
 
 
@@ -381,3 +382,44 @@ async def test_offline_makes_one_local_prediction_without_http(tmp_path, champio
     assert agent.client is None and agent.is_ready() and agent.latest_payload == p
     assert not (Path(settings.evidence_path) / "agent_receipts.jsonl").exists()
     assert agent.store.count_pending_evidence() == 0
+
+
+# --------------------------------------------------------------------- fetch failure -> abstention
+async def test_bars_unavailable_before_deadline_abstains(tmp_path, mock, champion_dir):
+    mock.reset(window_seconds=5)
+    agent = _agent(tmp_path, mock, champion_dir)
+    task = await _start(agent)
+    agent.client.get_bars = lambda limit=750: Result(503, {"error_code": "UNAVAILABLE"}, "HTTP 503", None)
+    mock.post("/admin/advance")
+    await wait_for(lambda: _decided(agent, 1), timeout=10, what="abstention accepted")
+    await _stop(agent, task)
+    d = agent.store.get_decision(SID, "evt-0001")
+    p = d["payload"]
+    assert p["status"] == "ABSTAINED" and p["reason_code"] == "INVALID_DATA" and p["data_sha256"] is None
+    assert d["status"] == "ACCEPTED"
+    evs = _events(agent)
+    assert any(e["action"] == "ERROR" and e["outcome"] == "FETCH_FAILED" for e in evs)
+    ab = next(e for e in evs if e["action"] == "ABSTAIN")
+    assert ab["details"]["reason"] == "bars unavailable before deadline"
+    assert [r["attempt_no"] for r in _preds(agent)] == [1]
+
+
+# --------------------------------------------------------------------- pipeline exception -> abstention
+async def test_decision_exception_abstains_once(tmp_path, mock, champion_dir, monkeypatch):
+    agent = _agent(tmp_path, mock, champion_dir)
+    task = await _start(agent)
+
+    def broken(*a, **k):
+        raise RuntimeError("boom in decide")
+    monkeypatch.setattr(agent, "_decide", broken)
+    mock.post("/admin/advance")
+    await wait_for(lambda: _decided(agent, 1), what="abstention accepted")
+    await asyncio.sleep(0.2)  # more polls of the same OPEN event: no refetch, no second decision
+    await _stop(agent, task)
+    p = agent.store.get_decision(SID, "evt-0001")["payload"]
+    assert p["status"] == "ABSTAINED" and p["reason_code"] == "MODEL_UNAVAILABLE" and p["data_sha256"]
+    evs = _events(agent)
+    err = next(e for e in evs if e["action"] == "ERROR" and e["outcome"] == "DECISION_FAILED")
+    assert "boom in decide" in err["details"]["error"]
+    assert sum(1 for e in evs if e["action"] == "FETCH" and e["outcome"] == "OK") == 1
+    assert len(_preds(agent)) == 1 and len(mock.get("/admin/state").json()["predictions"]) == 1
