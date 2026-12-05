@@ -54,3 +54,24 @@ def test_training_deterministic_and_artifact(tmp_path, monkeypatch):
     assert a.holdout_metrics["n"] == policy.GATE_HOLDOUT
     meta = json.loads((tmp_path / "a" / a.version / "meta.json").read_text())
     assert meta["model_sha256"] == a.model_sha256
+
+
+def test_extreme_features_are_clipped():
+    """A x10 feature shock (far outside the training range) must not produce extreme probabilities."""
+    X, y, _, _ = training_frame(synth(400, seed=5))
+    extreme = X.iloc[[-1]] * 10.0
+    default = make_model().fit(X, y)
+    p_default = predict_proba_up(default, extreme)
+    assert 0.3 <= p_default <= 0.7
+    # the scaled+clipped representation is bounded to +-Z_CLIP
+    z = default[:-1].transform(extreme)
+    assert np.abs(z).max() <= 3.0 + 1e-12
+    # a weakly-regularised LR: clipping keeps it far closer to the base rate than raw extrapolation
+    base = float(y.mean())
+    clipped = make_model({"C": 1.0}).fit(X, y)
+    unclipped = make_model({"C": 1.0, "z_clip": float("inf")}).fit(X, y)
+    d_clip = abs(clipped.predict_proba(extreme)[0, 1] - base)
+    d_raw = abs(unclipped.predict_proba(extreme)[0, 1] - base)
+    assert d_clip < d_raw
+    assert pickle.loads(pickle.dumps(default)).predict_proba(extreme)[0, 1] == pytest.approx(
+        default.predict_proba(extreme)[0, 1])

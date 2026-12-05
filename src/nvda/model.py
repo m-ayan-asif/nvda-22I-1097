@@ -11,12 +11,34 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.preprocessing import StandardScaler
 
 from nvda import policy
 
 # Chosen by nvda.evaluate (walk-forward mean Brier; see DECISIONS.md).
 DEFAULT_PARAMS: dict = {"kind": "logreg", "C": 0.001}
+
+
+# Standardised features are clipped to +-Z_CLIP so out-of-range inputs (e.g. a volatility shock)
+# cannot drive the linear model to extreme probabilities by extrapolation.
+Z_CLIP = 3.0
+
+
+class ClipTransformer(BaseEstimator, TransformerMixin):
+    """Clip (already standardised) features to [-limit, limit]. Picklable, stateless."""
+
+    def __init__(self, limit: float = Z_CLIP):
+        self.limit = limit
+
+    def fit(self, X, y=None):  # noqa: ARG002
+        return self
+
+    def __sklearn_is_fitted__(self) -> bool:  # stateless
+        return True
+
+    def transform(self, X):
+        return np.clip(np.asarray(X, dtype=float), -self.limit, self.limit)
 
 
 class BaselineModel:
@@ -73,6 +95,7 @@ def make_model(params: dict | None = None):
     return Pipeline(
         [
             ("scaler", StandardScaler()),
+            ("clip", ClipTransformer(float(p.get("z_clip", Z_CLIP)))),
             ("clf", LogisticRegression(C=float(p.get("C", 0.001)), max_iter=1000, random_state=policy.RANDOM_SEED)),
         ]
     )

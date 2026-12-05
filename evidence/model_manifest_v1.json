@@ -1,15 +1,15 @@
 {
-  "model_path": "evidence/models/nvda-20161230-db9ba57a/model.joblib",
-  "runtime_model_path": "runtime/models/nvda-20161230-db9ba57a/model.joblib",
-  "model_version": "nvda-20161230-db9ba57a",
-  "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed",
+  "model_path": "evidence/models/nvda-20161230-33dda496/model.joblib",
+  "runtime_model_path": "runtime/models/nvda-20161230-33dda496/model.joblib",
+  "model_version": "nvda-20161230-33dda496",
+  "model_sha256": "33dda4966cd662733624a272ceebb33750792d08d2bc1523d41ebe04af8697d8",
   "trained_through": "2016-12-30",
   "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
   "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
   "dataset": "data/nvda.csv",
   "dvc_file": "data/versions/nvda_v1.dvcref",
   "dvc_md5": "fff034de8dd6e988811681b7c199d596",
-  "mlflow_run_id": "eba2e3aaac1c4d68b0d6c3292925462e",
+  "mlflow_run_id": "128c9bf819b443b381ed055a3a250788",
   "mlflow_experiment": "nvda-training",
   "params": {
     "kind": "logreg",
@@ -17,20 +17,20 @@
   },
   "validation_metrics": {
     "n": 60,
-    "brier": 0.2454698634777793,
-    "log_loss": 0.6844102101912808,
+    "brier": 0.24517279400644723,
+    "log_loss": 0.683421616908085,
     "accuracy": 0.55,
     "balanced_accuracy": 0.5,
     "coverage": 1.0,
     "baseline_brier": 0.2569444444444445,
-    "brier_skill_vs_baseline": 0.04465782862702117,
+    "brier_skill_vs_baseline": 0.045813990893827095,
     "start": "2016-10-05",
     "end": "2016-12-29"
   },
   "train_metrics": {
     "n": 750,
-    "brier": 0.24708707476998568,
-    "log_loss": 0.6872973340244369,
+    "brier": 0.24712468226960507,
+    "log_loss": 0.6873678370434881,
     "accuracy": 0.544,
     "balanced_accuracy": 0.5,
     "n_train": 750,
@@ -38,5 +38,5 @@
     "baseline_p_up": 0.55
   },
   "reason": "initial-v1",
-  "generated_at": "2026-12-05T06:21:31.567Z"
+  "generated_at": "2026-12-05T06:54:51.909Z"
 }

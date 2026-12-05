@@ -87,3 +87,4 @@ Out of scope: Kubernetes bonus (only if ahead at ~minute 200), customer UI.
 ## Plan log
 - v1 (min ~65): initial plan.
 - v1.1 (min ~75): registry switched back from Docker Hub to GHCR (earlier confusion with GitHub Classroom); no secrets needed.
+- v1.2 (min ~170): mock replay showed LR extrapolating under a ×3 vol shock (p≈0.79 raw) → added ±3σ feature clipping (walk-forward Brier unchanged within 1e-5); dev replay isolated in its own compose project so synthetic data can never reach the real model volume; Azure Blob DVC remote added at instructor request (data must be remotely hosted).

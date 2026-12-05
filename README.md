@@ -141,12 +141,12 @@ The task is to predict the label `close[t+1] > close[t]`, where ties count as DO
 | Model (walk-forward, n=988) | Brier | Accuracy | Balanced acc. | Brier skill vs baseline |
 |---|---|---|---|---|
 | baseline (60-label UP rate) | 0.2512 | 0.507 | 0.483 | 0 |
-| **logreg C=0.001 (selected)** | **0.2478** | 0.545 | **0.501** | **+1.3 %** |
-| logreg C=0.01 | 0.2497 | 0.528 | 0.499 | +0.6 % |
+| **logreg C=0.001 (selected)** | **0.2478** | 0.545 | **0.500** | **+1.3 %** |
+| logreg C=0.01 | 0.2492 | 0.533 | 0.503 | +0.8 % |
 | HGB depth 2 | 0.2553 | 0.514 | 0.494 | -1.6 % |
 
-- Champion `nvda-20180207-5d7bd7f5` (`evidence/model_manifest.json`) was trained on 750 rows through 2018-02-07 on
-  data v2. On the last-60-day holdout it scored Brier 0.2432 against a baseline of 0.2498 (+2.6 % skill), with
+- Champion `nvda-20180207-1ac72ff1` (`evidence/model_manifest.json`) was trained on 750 rows through 2018-02-07 on
+  data v2. On the last-60-day holdout it scored Brier 0.2438 against a baseline of 0.2498 (+2.4 % skill), with
   accuracy 0.567, **balanced accuracy 0.50** and coverage 1.0.
 - **Honest reading:** the model has no real directional skill (balanced accuracy ≈ 0.50). The small Brier
   improvement comes from calibration: strong regularisation keeps the probabilities close to the base rate. That is

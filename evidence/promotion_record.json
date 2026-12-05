@@ -1,5 +1,5 @@
 {
-  "champion": "nvda-20180207-5d7bd7f5",
+  "champion": "nvda-20180207-1ac72ff1",
   "history": [
     {
       "action": "promote",
@@ -34,8 +34,25 @@
       "reason": "quality gate passed",
       "sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
       "version": "nvda-20180207-5d7bd7f5"
+    },
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:54:56.795Z",
+      "champion": "nvda-20180207-1ac72ff1",
+      "mlflow": {
+        "model_name": "nvda-direction",
+        "registered_version": "4",
+        "run_id": "81863f3f18d84f40a846adf4b63a4ecd",
+        "status": "aliased"
+      },
+      "mlflow_run_id": "81863f3f18d84f40a846adf4b63a4ecd",
+      "previous": "nvda-20180207-5d7bd7f5",
+      "promoted_at": "2026-12-05T06:54:56.795Z",
+      "reason": "quality gate passed",
+      "sha256": "1ac72ff1c4e20f4492e61da2064200e5dbff6fb12baacd909162564d8c21d5c2",
+      "version": "nvda-20180207-1ac72ff1"
     }
   ],
-  "previous": null,
-  "promoted_at": "2026-12-05T06:21:36.703Z"
+  "previous": "nvda-20180207-5d7bd7f5",
+  "promoted_at": "2026-12-05T06:54:56.795Z"
 }

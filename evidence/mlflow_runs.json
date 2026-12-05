@@ -275,6 +275,99 @@
           "meta.json",
           "model.joblib"
         ]
+      },
+      {
+        "run_id": "128c9bf819b443b381ed055a3a250788",
+        "run_name": "nvda-20161230-33dda496-initial-v1",
+        "status": "FINISHED",
+        "start_time_ms": 1796453691814,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24712468226960507,
+          "train_log_loss": 0.6873678370434881,
+          "train_accuracy": 0.544,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.544,
+          "train_baseline_p_up": 0.55,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.24517279400644723,
+          "holdout_log_loss": 0.683421616908085,
+          "holdout_accuracy": 0.55,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2569444444444445,
+          "holdout_brier_skill_vs_baseline": 0.045813990893827095
+        },
+        "tags": {
+          "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
+          "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
+          "trained_through": "2016-12-30",
+          "reason": "initial-v1",
+          "model_sha256": "33dda4966cd662733624a272ceebb33750792d08d2bc1523d41ebe04af8697d8",
+          "model_version": "nvda-20161230-33dda496"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      },
+      {
+        "run_id": "81863f3f18d84f40a846adf4b63a4ecd",
+        "run_name": "nvda-20180207-1ac72ff1-data-v2",
+        "status": "FINISHED",
+        "start_time_ms": 1796453696677,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.2454619887494951,
+          "train_log_loss": 0.6840169852796929,
+          "train_accuracy": 0.56,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.56,
+          "train_baseline_p_up": 0.5666666666666667,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.24380317785603062,
+          "holdout_log_loss": 0.6806652255227923,
+          "holdout_accuracy": 0.5666666666666667,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2497546296296297,
+          "holdout_brier_skill_vs_baseline": 0.02382919500801528
+        },
+        "tags": {
+          "data_version": "v2:dvc-md5:42b763422347afac23e5491c4f9b03a7",
+          "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+          "trained_through": "2018-02-07",
+          "reason": "data-v2",
+          "model_sha256": "1ac72ff1c4e20f4492e61da2064200e5dbff6fb12baacd909162564d8c21d5c2",
+          "model_version": "nvda-20180207-1ac72ff1",
+          "champion": "true",
+          "promoted_at": "2026-12-05T06:54:56.822Z",
+          "serving_version": "nvda-20180207-1ac72ff1"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
       }
     ],
     "nvda-model-selection": [
@@ -334,11 +427,90 @@
         "artifacts": [
           "model_selection.json"
         ]
+      },
+      {
+        "run_id": "b3b81f9e5c9b4223b2efda34edcc6950",
+        "run_name": "walk-forward-selection",
+        "status": "FINISHED",
+        "start_time_ms": 1796453643276,
+        "params": {
+          "block": "60",
+          "min_train": "250",
+          "train_window": "750",
+          "n_features": "15",
+          "chosen": "logreg_C0.001"
+        },
+        "metrics": {
+          "baseline.brier": 0.25121513720197935,
+          "baseline.log_loss": 0.6957485466615007,
+          "baseline.accuracy": 0.507085020242915,
+          "baseline.balanced_accuracy": 0.48304186539480654,
+          "baseline.brier_skill_vs_baseline": 0.0,
+          "logreg_C0.001.brier": 0.2478364770133255,
+          "logreg_C0.001.log_loss": 0.6888070993429073,
+          "logreg_C0.001.accuracy": 0.5445344129554656,
+          "logreg_C0.001.balanced_accuracy": 0.5004885400105988,
+          "logreg_C0.001.brier_skill_vs_baseline": 0.013449269921730012,
+          "logreg_C0.01.brier": 0.24920321768670242,
+          "logreg_C0.01.log_loss": 0.6915789499642118,
+          "logreg_C0.01.accuracy": 0.5334008097165992,
+          "logreg_C0.01.balanced_accuracy": 0.5034197800741919,
+          "logreg_C0.01.brier_skill_vs_baseline": 0.008008751135324066,
+          "logreg_C0.05.brier": 0.25182573630869004,
+          "logreg_C0.05.log_loss": 0.6970956312561168,
+          "logreg_C0.05.accuracy": 0.5273279352226721,
+          "logreg_C0.05.balanced_accuracy": 0.5016312268150503,
+          "logreg_C0.05.brier_skill_vs_baseline": -0.002430582462153774,
+          "logreg_C0.1.brier": 0.2529476101965587,
+          "logreg_C0.1.log_loss": 0.699505616626415,
+          "logreg_C0.1.accuracy": 0.5232793522267206,
+          "logreg_C0.1.balanced_accuracy": 0.49857578166401695,
+          "logreg_C0.1.brier_skill_vs_baseline": -0.006896371826457415,
+          "logreg_C1.0.brier": 0.2561437296793159,
+          "logreg_C1.0.log_loss": 0.7065164880400862,
+          "logreg_C1.0.accuracy": 0.5,
+          "logreg_C1.0.balanced_accuracy": 0.4784711181770005,
+          "logreg_C1.0.brier_skill_vs_baseline": -0.019619010750032695,
+          "hgb_d2.brier": 0.2552636799312617,
+          "hgb_d2.log_loss": 0.7043638909520972,
+          "hgb_d2.accuracy": 0.5141700404858299,
+          "hgb_d2.balanced_accuracy": 0.4938228669846317,
+          "hgb_d2.brier_skill_vs_baseline": -0.016115839094629436
+        },
+        "tags": {
+          "data_version": "42b763422347afac23e5491c4f9b03a7",
+          "chosen": "logreg_C0.001"
+        },
+        "artifacts": [
+          "model_selection.json"
+        ]
       }
     ]
   },
   "registered_models": {
     "nvda-direction": [
+      {
+        "version": 4,
+        "run_id": "81863f3f18d84f40a846adf4b63a4ecd",
+        "source": "file:///home/ayan/Projects/University/MLOps/marketIntelligenceOpenLab/nvda-22I-1097/runtime/mlruns/461892037942322771/81863f3f18d84f40a846adf4b63a4ecd/artifacts/model.joblib",
+        "tags": {
+          "model_version": "nvda-20180207-1ac72ff1",
+          "model_sha256": "1ac72ff1c4e20f4492e61da2064200e5dbff6fb12baacd909162564d8c21d5c2"
+        },
+        "aliases": [
+          "champion"
+        ]
+      },
+      {
+        "version": 3,
+        "run_id": "128c9bf819b443b381ed055a3a250788",
+        "source": "file:///home/ayan/Projects/University/MLOps/marketIntelligenceOpenLab/nvda-22I-1097/runtime/mlruns/461892037942322771/128c9bf819b443b381ed055a3a250788/artifacts/model.joblib",
+        "tags": {
+          "model_version": "nvda-20161230-33dda496",
+          "model_sha256": "33dda4966cd662733624a272ceebb33750792d08d2bc1523d41ebe04af8697d8"
+        },
+        "aliases": []
+      },
       {
         "version": 2,
         "run_id": "c0207c0046bb4c28aa118489c21c75b2",
@@ -347,9 +519,7 @@
           "model_version": "nvda-20180207-5d7bd7f5",
           "model_sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1"
         },
-        "aliases": [
-          "champion"
-        ]
+        "aliases": []
       },
       {
         "version": 1,
