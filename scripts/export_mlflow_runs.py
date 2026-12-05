@@ -28,5 +28,15 @@ for name in ["nvda-training", "nvda-model-selection"]:
          "artifacts": [x.path for x in c.list_artifacts(r.info.run_id)]}
         for r in runs
     ]
+try:
+    out["registered_models"] = {
+        "nvda-direction": [
+            {"version": v.version, "run_id": v.run_id, "source": v.source, "tags": v.tags,
+             "aliases": list(getattr(v, "aliases", []) or [])}
+            for v in c.search_model_versions("name='nvda-direction'")
+        ]
+    }
+except Exception as exc:  # registry optional
+    out["registered_models"] = {"error": str(exc)}
 Path(a.out).write_text(json.dumps(out, indent=2))
 print(f"wrote {a.out}")

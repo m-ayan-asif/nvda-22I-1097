@@ -1,14 +1,15 @@
 {
-  "model_path": "runtime/models/nvda-20161230-db9ba57a/model.joblib",
+  "model_path": "evidence/models/nvda-20161230-db9ba57a/model.joblib",
+  "runtime_model_path": "runtime/models/nvda-20161230-db9ba57a/model.joblib",
   "model_version": "nvda-20161230-db9ba57a",
   "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed",
   "trained_through": "2016-12-30",
   "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
   "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
   "dataset": "data/nvda.csv",
-  "dvc_file": "data/versions/nvda_v1.csv.dvc",
-  "dvc_md5": null,
-  "mlflow_run_id": "31dcaf50fd9943d598d7741c08d0616c",
+  "dvc_file": "data/versions/nvda_v1.dvcref",
+  "dvc_md5": "fff034de8dd6e988811681b7c199d596",
+  "mlflow_run_id": "eba2e3aaac1c4d68b0d6c3292925462e",
   "mlflow_experiment": "nvda-training",
   "params": {
     "kind": "logreg",
@@ -20,6 +21,7 @@
     "log_loss": 0.6844102101912808,
     "accuracy": 0.55,
     "balanced_accuracy": 0.5,
+    "coverage": 1.0,
     "baseline_brier": 0.2569444444444445,
     "brier_skill_vs_baseline": 0.04465782862702117,
     "start": "2016-10-05",
@@ -36,5 +38,5 @@
     "baseline_p_up": 0.55
   },
   "reason": "initial-v1",
-  "generated_at": "2026-12-05T06:15:18.806Z"
+  "generated_at": "2026-12-05T06:21:31.567Z"
 }

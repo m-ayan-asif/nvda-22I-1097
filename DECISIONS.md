@@ -62,9 +62,17 @@ heavily-shrunk LR produces probabilities close to the long-run (750-row) UP rate
 less noisy than the 60-row baseline. Balanced accuracy is ~0.50, i.e. next-day direction is close to unpredictable from
 OHLCV. Expected live skill is small and can be negative in regime shifts; that is why the gate (step 3) compares every
 candidate with the baseline on a holdout and the system can fall back to the baseline.
+Stated plainly: holdout balanced accuracy is ~0.50 (v1 and v2 manifests: 0.50), so the deployed model is close to a
+*calibrated constant* forecast. Its Brier skill comes from calibration, not discrimination. This is the honest result for
+next-day direction from OHLCV, and it is exactly what the instructor's Brier-vs-baseline scoring rewards (a lower mean
+Brier than the 60-label clipped base rate), so we do not dress it up as directional skill.
 
 **Training runs** (`nvda.train`, MLflow experiment `nvda-training`, local file store `runtime/mlruns`, exported to
 evidence/mlflow_runs.json via `scripts/export_mlflow_runs.py`): `initial-v1` (DVC v1, bars <= 2016-12-30) and `data-v2`
 (full DVC v2, md5 42b76342...). Version name `nvda-<trained_through YYYYMMDD>-<sha256[:8]>`: content-addressed, so it is
 stable for identical inputs and unique otherwise. MLflow 3 refuses `file:` stores unless `MLFLOW_ALLOW_FILE_STORE=true`;
 `nvda.train` sets it only for the local fallback store, and never raises if MLflow fails.
+Each training run also creates a version of the registered model `nvda-direction` (best effort; source = the run's
+`model.joblib`), and promotion sets its `champion` alias. Deployed artifacts are copied to `evidence/models/<version>/`
+(model.joblib + meta.json, hash-checked); the manifests' `model_path` points there and `runtime_model_path` keeps the
+`MODELS_DIR` path. The promotion pointer is exported to `evidence/promotion_record.json`.

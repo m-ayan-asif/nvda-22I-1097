@@ -1,0 +1,41 @@
+{
+  "champion": "nvda-20180207-5d7bd7f5",
+  "history": [
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:21:17.720Z",
+      "champion": "nvda-20180207-5d7bd7f5",
+      "mlflow": {
+        "alias_error": "no registered model version for run",
+        "model_name": "nvda-direction",
+        "run_id": "344028d3ec2741fd830cf473550d67e6",
+        "status": "tagged"
+      },
+      "mlflow_run_id": "344028d3ec2741fd830cf473550d67e6",
+      "previous": null,
+      "promoted_at": "2026-12-05T06:21:17.720Z",
+      "reason": "quality gate passed",
+      "sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+      "version": "nvda-20180207-5d7bd7f5"
+    },
+    {
+      "action": "promote",
+      "at": "2026-12-05T06:21:36.703Z",
+      "champion": "nvda-20180207-5d7bd7f5",
+      "mlflow": {
+        "model_name": "nvda-direction",
+        "registered_version": "2",
+        "run_id": "c0207c0046bb4c28aa118489c21c75b2",
+        "status": "aliased"
+      },
+      "mlflow_run_id": "c0207c0046bb4c28aa118489c21c75b2",
+      "previous": null,
+      "promoted_at": "2026-12-05T06:21:36.703Z",
+      "reason": "quality gate passed",
+      "sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+      "version": "nvda-20180207-5d7bd7f5"
+    }
+  ],
+  "previous": null,
+  "promoted_at": "2026-12-05T06:21:36.703Z"
+}

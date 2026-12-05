@@ -1,6 +1,5 @@
 {
   "tracking_uri": "file:./runtime/mlruns (local file store; git-ignored)",
-  "exported_by": "export of MlflowClient.search_runs",
   "experiments": {
     "nvda-training": [
       {
@@ -90,6 +89,192 @@
           "meta.json",
           "model.joblib"
         ]
+      },
+      {
+        "run_id": "3c75c64d16944cfbb2d3ffbe69a691af",
+        "run_name": "nvda-20161230-db9ba57a-initial-v1",
+        "status": "FINISHED",
+        "start_time_ms": 1796451671572,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24708707476998568,
+          "train_log_loss": 0.6872973340244369,
+          "train_accuracy": 0.544,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.544,
+          "train_baseline_p_up": 0.55,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.2454698634777793,
+          "holdout_log_loss": 0.6844102101912808,
+          "holdout_accuracy": 0.55,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2569444444444445,
+          "holdout_brier_skill_vs_baseline": 0.04465782862702117
+        },
+        "tags": {
+          "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
+          "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
+          "trained_through": "2016-12-30",
+          "reason": "initial-v1",
+          "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed",
+          "model_version": "nvda-20161230-db9ba57a"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      },
+      {
+        "run_id": "344028d3ec2741fd830cf473550d67e6",
+        "run_name": "nvda-20180207-5d7bd7f5-data-v2",
+        "status": "FINISHED",
+        "start_time_ms": 1796451677631,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24523202844896505,
+          "train_log_loss": 0.6835352331420905,
+          "train_accuracy": 0.56,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.56,
+          "train_baseline_p_up": 0.5666666666666667,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.24319214406383902,
+          "holdout_log_loss": 0.6794056347035288,
+          "holdout_accuracy": 0.5666666666666667,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2497546296296297,
+          "holdout_brier_skill_vs_baseline": 0.026275731406950942
+        },
+        "tags": {
+          "data_version": "v2:dvc-md5:42b763422347afac23e5491c4f9b03a7",
+          "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+          "trained_through": "2018-02-07",
+          "reason": "data-v2",
+          "model_sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+          "model_version": "nvda-20180207-5d7bd7f5",
+          "champion": "true",
+          "promoted_at": "2026-12-05T06:21:17.746Z",
+          "serving_version": "nvda-20180207-5d7bd7f5"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      },
+      {
+        "run_id": "eba2e3aaac1c4d68b0d6c3292925462e",
+        "run_name": "nvda-20161230-db9ba57a-initial-v1",
+        "status": "FINISHED",
+        "start_time_ms": 1796451691426,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24708707476998568,
+          "train_log_loss": 0.6872973340244369,
+          "train_accuracy": 0.544,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.544,
+          "train_baseline_p_up": 0.55,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.2454698634777793,
+          "holdout_log_loss": 0.6844102101912808,
+          "holdout_accuracy": 0.55,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2569444444444445,
+          "holdout_brier_skill_vs_baseline": 0.04465782862702117
+        },
+        "tags": {
+          "data_version": "v1:dvc-md5:fff034de8dd6e988811681b7c199d596",
+          "data_sha256": "c6179c0af1710230a3cb47b51306883f75afce509cb0054730d24f02cd22854b",
+          "trained_through": "2016-12-30",
+          "reason": "initial-v1",
+          "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed",
+          "model_version": "nvda-20161230-db9ba57a"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
+      },
+      {
+        "run_id": "c0207c0046bb4c28aa118489c21c75b2",
+        "run_name": "nvda-20180207-5d7bd7f5-data-v2",
+        "status": "FINISHED",
+        "start_time_ms": 1796451696617,
+        "params": {
+          "kind": "logreg",
+          "C": "0.001",
+          "train_window": "750",
+          "holdout": "60",
+          "n_train": "750",
+          "n_features": "15",
+          "seed": "1097"
+        },
+        "metrics": {
+          "train_n": 750.0,
+          "train_brier": 0.24523202844896505,
+          "train_log_loss": 0.6835352331420905,
+          "train_accuracy": 0.56,
+          "train_balanced_accuracy": 0.5,
+          "train_n_train": 750.0,
+          "train_base_rate": 0.56,
+          "train_baseline_p_up": 0.5666666666666667,
+          "holdout_n": 60.0,
+          "holdout_brier": 0.24319214406383902,
+          "holdout_log_loss": 0.6794056347035288,
+          "holdout_accuracy": 0.5666666666666667,
+          "holdout_balanced_accuracy": 0.5,
+          "holdout_coverage": 1.0,
+          "holdout_baseline_brier": 0.2497546296296297,
+          "holdout_brier_skill_vs_baseline": 0.026275731406950942
+        },
+        "tags": {
+          "data_version": "v2:dvc-md5:42b763422347afac23e5491c4f9b03a7",
+          "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+          "trained_through": "2018-02-07",
+          "reason": "data-v2",
+          "model_sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1",
+          "model_version": "nvda-20180207-5d7bd7f5",
+          "champion": "true",
+          "promoted_at": "2026-12-05T06:21:36.727Z",
+          "serving_version": "nvda-20180207-5d7bd7f5"
+        },
+        "artifacts": [
+          "meta.json",
+          "model.joblib"
+        ]
       }
     ],
     "nvda-model-selection": [
@@ -149,6 +334,32 @@
         "artifacts": [
           "model_selection.json"
         ]
+      }
+    ]
+  },
+  "registered_models": {
+    "nvda-direction": [
+      {
+        "version": 2,
+        "run_id": "c0207c0046bb4c28aa118489c21c75b2",
+        "source": "file:///home/ayan/Projects/University/MLOps/marketIntelligenceOpenLab/nvda-22I-1097/runtime/mlruns/461892037942322771/c0207c0046bb4c28aa118489c21c75b2/artifacts/model.joblib",
+        "tags": {
+          "model_version": "nvda-20180207-5d7bd7f5",
+          "model_sha256": "5d7bd7f54cfbb2d3d5d4f06f113fe2be91bb692a2566bcc2b94e251dfeb9bdd1"
+        },
+        "aliases": [
+          "champion"
+        ]
+      },
+      {
+        "version": 1,
+        "run_id": "eba2e3aaac1c4d68b0d6c3292925462e",
+        "source": "file:///home/ayan/Projects/University/MLOps/marketIntelligenceOpenLab/nvda-22I-1097/runtime/mlruns/461892037942322771/eba2e3aaac1c4d68b0d6c3292925462e/artifacts/model.joblib",
+        "tags": {
+          "model_version": "nvda-20161230-db9ba57a",
+          "model_sha256": "db9ba57acd95e54a96896c817bdd86785392f6fa4b04f7391c6c8587c06b9eed"
+        },
+        "aliases": []
       }
     ]
   }

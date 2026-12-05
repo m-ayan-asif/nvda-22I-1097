@@ -30,6 +30,9 @@ from nvda.timeutil import utc_now_iso
 from nvda.validation import validate_bars
 
 
+REGISTERED_MODEL_NAME = "nvda-direction"
+
+
 class InsufficientDataError(Exception):
     """Fewer than policy.MIN_TRAIN_ROWS labeled rows with complete features."""
 
@@ -127,7 +130,23 @@ def _log_mlflow(cand: Candidate, models_dir: Path, reason: str, meta_path: Path,
                              "model_sha256": cand.model_sha256, "model_version": cand.version})
             mlflow.log_artifact(cand.artifact_path)
             mlflow.log_artifact(str(meta_path))
-            return run.info.run_id
+            run_id = run.info.run_id
+        try:  # best effort: model registry entry; step 3 sets the "champion" alias on promotion
+            from mlflow.tracking import MlflowClient
+
+            client = MlflowClient()
+            try:
+                client.get_registered_model(REGISTERED_MODEL_NAME)
+            except Exception:
+                client.create_registered_model(REGISTERED_MODEL_NAME)
+            # plain joblib artifact (not an MLflow "logged model"), so register the run artifact directly
+            source = f"{run.info.artifact_uri}/model.joblib"
+            mv = client.create_model_version(REGISTERED_MODEL_NAME, source=source, run_id=run_id,
+                                             tags={"model_version": cand.version, "model_sha256": cand.model_sha256})
+            print(f"[train] registered {REGISTERED_MODEL_NAME} v{mv.version}")
+        except Exception as exc:
+            print(f"[train] MLflow model registration skipped: {exc}")
+        return run_id
     except Exception as exc:  # MLflow must never break training
         print(f"[train] MLflow logging failed (continuing): {exc}")
         return None
@@ -155,8 +174,10 @@ def train_candidate(history: pd.DataFrame, models_dir: Path, reason: str, data_v
     # holdout: fit on rows before the last GATE_HOLDOUT, score model and baseline
     h = policy.GATE_HOLDOUT
     est_h = make_model(p).fit(X.iloc[:-h], yv[:-h])
-    p_h = np.clip(est_h.predict_proba(X.iloc[-h:])[:, 1], *policy.PROB_CLIP)
+    raw_h = est_h.predict_proba(X.iloc[-h:])[:, 1]
+    p_h = np.clip(raw_h, *policy.PROB_CLIP)
     hold = _scores(yv[-h:], p_h)
+    hold["coverage"] = float(np.isfinite(raw_h).mean())
     hold["baseline_brier"] = float(np.mean((_causal_baseline(yv, len(yv) - h) - yv[-h:]) ** 2))
     hold["brier_skill_vs_baseline"] = 1 - hold["brier"] / hold["baseline_brier"] if hold["baseline_brier"] else None
     hold["start"], hold["end"] = str(X.index[-h]), str(X.index[-1])
@@ -203,9 +224,23 @@ def dvc_md5(dvc_file: Path) -> str | None:
     return None
 
 
-def write_manifest(cand: Candidate, path: Path, dataset: str, dvc_file: Path, reason: str) -> None:
+def export_artifacts(cand: Candidate, export_dir: Path) -> Path:
+    """Copy model.joblib + meta.json into a git-tracked directory; returns the exported model path."""
+    src = Path(cand.artifact_path).parent
+    dest = Path(export_dir) / cand.version
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("model.joblib", "meta.json"):
+        shutil.copy2(src / name, dest / name)
+    if _sha256_file(dest / "model.joblib") != cand.model_sha256:
+        raise RuntimeError("exported artifact hash mismatch")
+    return dest / "model.joblib"
+
+
+def write_manifest(cand: Candidate, path: Path, dataset: str, dvc_file: Path, reason: str,
+                   exported_path: Path | None = None) -> None:
     manifest = {
-        "model_path": cand.artifact_path,
+        "model_path": str(exported_path or cand.artifact_path),
+        "runtime_model_path": cand.artifact_path,
         "model_version": cand.version,
         "model_sha256": cand.model_sha256,
         "trained_through": cand.trained_through,
@@ -235,20 +270,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-version", default=None, help="data version tag (default: DVC md5 of dataset)")
     ap.add_argument("--dvc-file", default=None, help="DVC pointer for the manifest (default: <dataset>.dvc)")
     ap.add_argument("--manifest", default="evidence/model_manifest.json")
+    ap.add_argument("--export-dir", default="evidence/models",
+                    help="copy model.joblib+meta.json here (git-tracked); '' to disable")
     ap.add_argument("--promote", action="store_true")
     a = ap.parse_args(argv)
 
     df = load_dataset(a.dataset)
     if a.through:
         df = df[df["date"] <= a.through]
-    dvc_file = Path(a.dvc_file or (str(a.dataset) + ".dvc"))
+    dvc_file = Path(a.dvc_file or (str(a.dataset) + ".dvc"))  # also accepts data/versions/*.dvcref
     data_version = a.data_version or (f"dvc-md5:{dvc_md5(dvc_file)}" if dvc_md5(dvc_file) else None)
     try:
         cand = train_candidate(df, Path(a.models_dir), a.reason, data_version)
     except InsufficientDataError as exc:
         print(f"[train] BLOCKED: {exc}")
         return 2
-    write_manifest(cand, Path(a.manifest), a.dataset, dvc_file, a.reason)
+    exported = export_artifacts(cand, Path(a.export_dir)) if a.export_dir else None
+    write_manifest(cand, Path(a.manifest), a.dataset, dvc_file, a.reason, exported)
     print(json.dumps({k: v for k, v in asdict(cand).items() if k != "metrics"}, indent=2))
     if a.promote:
         try:
