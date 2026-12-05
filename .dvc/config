@@ -7,3 +7,5 @@
     url = azure://nvda-dvc/store
     account_name = nvda22i1097dvc
     allow_anonymous_login = true
+['remote "azure-public"']
+    url = https://nvda22i1097dvc.blob.core.windows.net/nvda-dvc/store
