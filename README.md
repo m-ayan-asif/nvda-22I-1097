@@ -32,9 +32,11 @@ Related documents: [PLAN.md](PLAN.md) (initial plan and how it changed), [DECISI
 **Live URL:** https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io (Azure Container Apps, HTTPS, single replica, image built by CI and pushed to GHCR).
 
 1. Open the URL. A pop-up asks only for the **market API base URL**: no token, no session id.
-2. **Validate and start.** The service calls `GET /v1/session` on that URL and takes the active `session_id` from
-   it. No bearer token is needed or sent. An unreachable host, an error response or a missing session is rejected
-   with a clear message and the agent is left untouched. It then switches the running agent from offline to replay
+2. **Validate and start.** The service calls `GET /v1/session` on that URL and follows the `session_id` it reports
+   (if none is reported yet it waits; if the instructor starts a new session it adopts it, logged as
+   `FETCH / SESSION_ADOPTED`; decisions stay keyed by (session, event) so nothing is double-submitted). No bearer
+   token or session id is needed. An unreachable host or an error response is rejected with a clear message and
+   the agent is left untouched. It then switches the running agent from offline to replay
    mode. From that point it runs on its own: one prediction per event, abstention on invalid data, drift and
    data-quality checks, gated retraining, receipts, and evidence posted to `/v1/agent-events`.
 3. The page refreshes every 3 s with agent state, the latest prediction and recent agent events, and links to
