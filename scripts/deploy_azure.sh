@@ -40,12 +40,5 @@ else
     --ingress external --target-port 8000 --min-replicas 1 --max-replicas 1 \
     --cpu 1.0 --memory 2.0Gi --env-vars "${ENVVARS[@]}" -o none
 fi
-# Optional: the per-student market API token, stored as a Container Apps secret (never in Git
-# or plain env). With it set, the reviewer only enters the market API URL in the pop-up.
-#   MARKET_API_TOKEN=... scripts/deploy_azure.sh
-if [ -n "${MARKET_API_TOKEN:-}" ]; then
-  az containerapp secret set -g "$RG" -n "$APP" --secrets "market-api-token=$MARKET_API_TOKEN" -o none
-  az containerapp update -g "$RG" -n "$APP" --set-env-vars "MARKET_API_TOKEN=secretref:market-api-token" -o none
-fi
 FQDN=$(az containerapp show -g "$RG" -n "$APP" --query properties.configuration.ingress.fqdn -o tsv)
 echo "https://$FQDN"

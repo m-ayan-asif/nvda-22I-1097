@@ -75,8 +75,7 @@ def probe(url: str, token: str, session_id: str, timeout: float = 6.0) -> dict:
     if res.http_status is None:
         raise ControlError(f"could not reach the market API ({res.error})", 502)
     if res.http_status in (401, 403):
-        raise ControlError("market API requires authorisation (HTTP %d): the server has no valid "
-                           "MARKET_API_TOKEN for it" % res.http_status, 400)
+        raise ControlError("market API refused the request (HTTP %d)" % res.http_status, 400)
     if not res.ok:
         raise ControlError(f"market API /v1/session returned {res.error}", 502)
     body = res.body or {}

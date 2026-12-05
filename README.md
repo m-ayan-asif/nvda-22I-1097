@@ -32,17 +32,16 @@ Related documents: [PLAN.md](PLAN.md) (initial plan and how it changed), [DECISI
 **Live URL:** https://nvda-22i-1097.lemonmeadow-91cd67c4.centralindia.azurecontainerapps.io (Azure Container Apps, HTTPS, single replica, image built by CI and pushed to GHCR).
 
 1. Open the URL. A pop-up asks only for the **market API base URL**: no token, no session id.
-2. **Validate and start.** The service calls `GET /v1/session` and takes the active `session_id` from it. It uses
-   the server-side `MARKET_API_TOKEN` if one is configured (an Azure Container Apps secret, set with
-   `MARKET_API_TOKEN=... scripts/deploy_azure.sh`); with neither, it sends no Authorization header. An unreachable
-   host, a 401/403 or an unusable session is rejected with a clear message and the agent is left untouched. It then switches the running agent from
-   offline to replay mode. From that point it runs on its own: one prediction per event, abstention on invalid data,
-   drift and data-quality checks, gated retraining, receipts, and evidence posted to `/v1/agent-events`.
+2. **Validate and start.** The service calls `GET /v1/session` on that URL and takes the active `session_id` from
+   it. No bearer token is needed or sent. An unreachable host, an error response or a missing session is rejected
+   with a clear message and the agent is left untouched. It then switches the running agent from offline to replay
+   mode. From that point it runs on its own: one prediction per event, abstention on invalid data, drift and
+   data-quality checks, gated retraining, receipts, and evidence posted to `/v1/agent-events`.
 3. The page refreshes every 3 s with agent state, the latest prediction and recent agent events, and links to
    `/agent/status`, `/prediction/latest`, `/metrics` and `/docs`.
 
-Design and safety: the pop-up only supplies the same four connection values that `.env` supplies locally; no
-decision logic changes. The token is never returned, rendered or logged. It is kept in `runtime_config.json`
+Design and safety: the pop-up only supplies the connection URL (the local `docker compose` path still reads
+`.env`); no decision logic changes. The connection is kept in `runtime_config.json`
 (mode 0600, container-local) so a container restart resumes the same session; SQLite keeps one decision per
 (session, event). A running session cannot be replaced by another visitor (HTTP 409 until **Stop replay**). Setting
 `CONTROL_KEY` makes start/stop require the `X-Control-Key` header. The image ships without the CSV: at start it is
